@@ -52,3 +52,9 @@ test('reports distinguish experimental sensitive ride from legacy standard',()=>
  assert.match(report(ride,false,false),/Sensitivity: Standard/);
  assert.match(report({...ride,sensitivity:'sensitive'},false,false),/Sensitive \(experimental\)/);
 });
+test('diagnostic export omits exact trip coordinates, route and vehicle label',async()=>{
+ const {diagnosticReport}=await import('../src/detector.ts');
+ const ride={...demoRide(),demo:false,setupKey:'secret-vehicle',route:[fix(1000)],impacts:[{...demoRide().impacts[0],userCause:'road',cause:'unknown'}]};
+ const text=diagnosticReport(ride);assert.doesNotMatch(text,/latitude|longitude|12\.92|secret-vehicle|setupKey/);
+ assert.match(text,/observedCause/);assert.equal(JSON.parse(text).routePointCount,1);
+});

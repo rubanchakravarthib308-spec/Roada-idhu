@@ -2,7 +2,7 @@
   "expo": {
     "name": "ரோடா இது? | ROADA IDHU?",
     "slug": "roada-idhu",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "ios": {
       "bundleIdentifier": "in.roadaidhu.app",
@@ -16,10 +16,10 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE"
       ],
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#005147"
+        "backgroundColor": "#FFD746"
       }
     },
     "plugins": [

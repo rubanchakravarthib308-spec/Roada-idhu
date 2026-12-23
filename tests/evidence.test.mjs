@@ -1,0 +1,16 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {classifyImpact,compareRoutes} from '../src/evidence.ts';
+const w={verticalPeak:8,verticalRms:3,horizontalRms:.7,pulseMs:100,windowMs:900,samples:35,stableMount:true,gpsValid:true,peakGyroRadS:.1,speedDeltaMs:0,bearingDeltaDeg:0};
+test('dominant vertical pulse is only road-like',()=>assert.equal(classifyImpact(w).cause,'road-like'));
+test('sustained horizontal motion and travel change imply possible manoeuvre, not driver blame',()=>assert.equal(classifyImpact({...w,verticalPeak:1.5,verticalRms:.5,horizontalRms:2,speedDeltaMs:-2}).cause,'manoeuvre-like'));
+test('handheld, rotated, stale GPS and mixed evidence stay unknown',()=>{for(const x of [{stableMount:false},{peakGyroRadS:3},{gpsValid:false},{horizontalRms:3},{speedDeltaMs:-3},{peakGyroRadS:undefined}])assert.equal(classifyImpact({...w,...x}).cause,'unknown');});
+const track=Array.from({length:41},(_,i)=>({t:1000*i,latitude:12.92+i*.000045,longitude:80.19,accuracy:5,speed:5}));
+const point=track[16];
+const ride={id:'one',distanceM:200,setupKey:'device1:vehicle1:dash:standard',track,impacts:[{latitude:point.latitude,longitude:point.longitude,cause:'road-like'}]};
+test('same direction same route comparable; unknown impacts excluded; normalized event rate',()=>{const r=compareRoutes(ride,{...ride,id:'two',impacts:[...ride.impacts,{latitude:point.latitude,longitude:point.longitude,cause:'unknown'}]});assert.equal(r.comparable,true);assert.ok(r.roadLikePerKmA>4&&r.roadLikePerKmA<6);assert.equal(r.roadLikePerKmA,r.roadLikePerKmB);});
+test('distinct real completed rides, mode and quality required',()=>{for(const x of [{id:'one'},{demo:true},{interrupted:true},{setupKey:'changed'},{track:track.map(p=>({...p,accuracy:30}))},{track:undefined}])assert.equal(compareRoutes(ride,{...ride,id:'two',...x}).comparable,false);});
+test('reverse direction non-comparable',()=>{const reverse=[...track].reverse().map((p,i)=>({...p,t:i*1000}));assert.equal(compareRoutes(ride,{...ride,id:'two',track:reverse}).comparable,false);});
+test('nearby unrelated route rejected',()=>assert.equal(compareRoutes(ride,{...ride,id:'two',track:track.map(p=>({...p,longitude:p.longitude+.001}))}).comparable,false));
+test('different speeds and coverage rejected',()=>{for(const x of [{track:track.map(p=>({...p,speed:15}))},{track:track.slice(0,15)}])assert.equal(compareRoutes(ride,{...ride,id:'two',...x}).comparable,false);});
+test('horizontal dominant mixed jolt can be labelled possible manoeuvre but not driver fault',()=>assert.equal(classifyImpact({...w,verticalPeak:7,verticalRms:1.8,horizontalRms:4,speedDeltaMs:-2}).cause,'manoeuvre-like'));

@@ -1,3 +1,4 @@
+import type { Cause, MotionWindow } from './evidence';
 // Adapted in concept from Dear Gormint (MIT), copyright 2026 Pankaj Tanwar.
 // See LICENSE and NOTICE.md. This is a heuristic, not a pothole classifier.
 export type Vec = { x: number; y: number; z: number };
@@ -6,9 +7,9 @@ export type Sensitivity = 'standard' | 'sensitive';
 export type Severity = 'minor' | 'major' | 'severe';
 export type Impact = {
   t: number; severity: Severity; score: number; acceleration: number; jerk: number;
-  latitude: number; longitude: number; accuracy: number; confirmed: boolean;
+  latitude: number; longitude: number; accuracy: number; confirmed: boolean; cause?: Cause; causeReason?: string; motionWindow?: MotionWindow; userCause?: 'road'|'speed-breaker'|'manoeuvre'|'unknown';
 };
-export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean; sensitivity?: Sensitivity };
+export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean; sensitivity?: Sensitivity; route?: Fix[]; routeTruncated?: boolean; setupKey?: string|null; stableMount?: boolean; interrupted?: boolean; interruptionReason?: string; samples?:number; dropped?:number; gpsRejected?:number };
 export const VERSION = 'tn-impact-v0.1';
 export function verticalAcceleration(linear: Vec, total: Vec): number | null {
   const g = { x: total.x - linear.x, y: total.y - linear.y, z: total.z - linear.z };
@@ -87,8 +88,25 @@ export function report(ride: Ride, tamil: boolean, includeLocations: boolean): s
        'Distance: '+(ride.distance/1000).toFixed(2)+' km', 'Satirical bill: ₹'+protestTotal(ride.impacts),
        'Independent prototype. Not a government document or compensation claim. Verify suspected potholes manually.'];
   if(!ride.demo) lines.push(tamil ? ('உணர்திறன்: '+(ride.sensitivity==='sensitive'?'அதிகம் (சோதனை)':'இயல்பு')) : ('Sensitivity: '+(ride.sensitivity==='sensitive'?'Sensitive (experimental)':'Standard')));
+  if(!ride.demo) { const road=ride.impacts.filter(i=>i.cause==='road-like').length; const manoeuvre=ride.impacts.filter(i=>i.cause==='manoeuvre-like').length; lines.push(tamil?('சாலை போன்றவை: '+road+', இயக்கம்: '+manoeuvre+', தெரியவில்லை: '+(ride.impacts.length-road-manoeuvre)):('Road-like: '+road+', possible manoeuvre: '+manoeuvre+', unknown: '+(ride.impacts.length-road-manoeuvre))); }
   if(includeLocations && !ride.demo) for(const [idx,i] of ride.impacts.entries()) {
     lines.push((idx+1)+'. '+i.latitude.toFixed(5)+', '+i.longitude.toFixed(5)+' (±'+Math.round(i.accuracy)+'m; '+(i.confirmed?'user-confirmed':'unverified')+')');
   }
   return lines.join('\n');
+}
+/** Redacted diagnostics: no exact GPS, route, vehicle label, or timestamp. */
+export function diagnosticReport(ride:Ride): string {
+ const finite=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)?Number(value.toFixed(3)):undefined;
+ const payload={schema:'roada-diagnostic-v1',demo:ride.demo,sensitivity:ride.sensitivity??'standard',
+   stableMount:ride.stableMount??false,interrupted:ride.interrupted??false,distanceM:Math.round(ride.distance),
+   sampleCount:ride.samples,droppedSamples:ride.dropped,gpsRejectedCandidateSamples:ride.gpsRejected,
+   routePointCount:ride.route?.length??0,impacts:ride.impacts.map((i,n)=>({
+     index:n+1,offsetS:Math.max(0,Math.round((i.t-ride.start)/1000)),severity:i.severity,score:i.score,
+     verticalAcceleration:finite(i.acceleration),jerk:finite(i.jerk),accuracyM:finite(i.accuracy),
+     autoCause:i.cause??'unknown',observedCause:i.userCause,confirmed:i.confirmed,
+     motionWindow:i.motionWindow?{verticalPeak:finite(i.motionWindow.verticalPeak),verticalRms:finite(i.motionWindow.verticalRms),
+       horizontalRms:finite(i.motionWindow.horizontalRms),pulseMs:finite(i.motionWindow.pulseMs),windowMs:finite(i.motionWindow.windowMs),samples:i.motionWindow.samples,
+       stableMount:i.motionWindow.stableMount,gpsValid:i.motionWindow.gpsValid,peakGyroRadS:finite(i.motionWindow.peakGyroRadS),speedDeltaMs:finite(i.motionWindow.speedDeltaMs),bearingDeltaDeg:finite(i.motionWindow.bearingDeltaDeg)}:undefined
+   }))};
+ return JSON.stringify(payload,null,2);
 }
