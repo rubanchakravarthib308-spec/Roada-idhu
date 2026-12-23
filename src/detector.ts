@@ -112,11 +112,18 @@ export function report(ride: Ride, tamil: boolean, includeLocations: boolean): s
 /** Redacted diagnostics: no exact GPS, route, vehicle label, or timestamp. */
 export function diagnosticReport(ride:Ride): string {
  const finite=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)?Number(value.toFixed(3)):undefined;
+ const groups=ride.pricingVersion==='v4'?groupImpacts(ride.impacts):undefined;
+ const episodeByIndex=new Map<number,{episode:number;included:boolean}>();
+ groups?.forEach((g,n)=>{const representativeIndex=g.indices.find(i=>ride.impacts[i]===g.representative);g.indices.forEach(index=>episodeByIndex.set(index,{episode:n+1,included:index===representativeIndex}));});
+ const value=ride.pricingVersion==='v4'?protestTotal(ride.impacts,'v4',ride.tariff):undefined;
  const payload={schema:'roada-diagnostic-v1',demo:ride.demo,pricingVersion:ride.pricingVersion??'legacy',sensitivity:ride.sensitivity??'standard',
-   mount:ride.vehicleProfile?.mount,calibration:ride.calibration,episodeCount:ride.pricingVersion==='v4'?groupImpacts(ride.impacts).length:undefined,stableMount:ride.stableMount??false,interrupted:ride.interrupted??false,distanceM:Math.round(ride.distance),
+   vehicleClass:ride.vehicleProfile?.vehicleClass,fuel:ride.vehicleProfile?.fuel,mount:ride.vehicleProfile?.mount,
+   tariff:ride.pricingVersion==='v4'?(ride.tariff?{version:'v4',baseline:finite(ride.tariff.baseline),source:ride.tariff.source,referenceDate:ride.tariff.referenceDate,extraShare:ride.tariff.extraShare,pointsPerKm:ride.tariff.pointsPerKm}:null):undefined,
+   illustrativeTotal:value===null?null:finite(value),stops:ride.stops?.map(s=>({reason:s.reason,durationS:Math.round(Math.max(0,(s.endedAt??ride.end)-s.startedAt)/1000),reportedExpense:finite(s.expense)??null})),
+   calibration:ride.calibration,episodeCount:groups?.length,stableMount:ride.stableMount??false,interrupted:ride.interrupted??false,distanceM:Math.round(ride.distance),
    sampleCount:ride.samples,droppedSamples:ride.dropped,gpsRejectedCandidateSamples:ride.gpsRejected,
    routePointCount:ride.route?.length??0,impacts:ride.impacts.map((i,n)=>({
-     index:n+1,offsetS:Math.max(0,Math.round((i.t-ride.start)/1000)),severity:ride.pricingVersion==='v3'||ride.pricingVersion==='v4'?tariffBand(i.score):i.severity,score:i.score,price:impactPrice(i,ride.pricingVersion,ride.tariff),
+     index:n+1,episode:episodeByIndex.get(n)?.episode,includedInIllustrativeTotal:episodeByIndex.get(n)?.included,offsetS:Math.max(0,Math.round((i.t-ride.start)/1000)),severity:ride.pricingVersion==='v3'||ride.pricingVersion==='v4'?tariffBand(i.score):i.severity,score:i.score,price:impactPrice(i,ride.pricingVersion,ride.tariff),
      verticalAcceleration:finite(i.acceleration),jerk:finite(i.jerk),accuracyM:finite(i.accuracy),gpsSpeedKmh:finite(typeof i.speed==='number'?i.speed*3.6:undefined),gpsAgeMs:finite(i.gpsAgeMs),
      autoCause:i.cause??'unknown',observedCause:i.userCause,confirmed:i.confirmed,
      motionWindow:i.motionWindow?{verticalPeak:finite(i.motionWindow.verticalPeak),verticalRms:finite(i.motionWindow.verticalRms),
