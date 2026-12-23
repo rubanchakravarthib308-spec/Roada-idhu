@@ -1,0 +1,77 @@
+name: Beta quality checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      android_build:
+        description: "Build a CI-only Android APK for clean-install testing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm --prefix backend test
+      - run: npm run typecheck
+      - run: npx expo export --platform android --platform ios
+
+  android-ci-artifact:
+    if: github.event_name == 'workflow_dispatch' && inputs.android_build == true
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Compile release-mode test APK
+        working-directory: android
+        run: ./gradlew :app:assembleRelease --no-daemon
+      - name: Collect checksum and build output (CI-only)
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifact
+          cp android/app/build/outputs/apk/release/app-release.apk ci-artifact/roada-idhu-ci-test.apk
+          (cd ci-artifact && sha256sum roada-idhu-ci-test.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-ci-clean-install-${{ github.sha }}
+          path: ci-artifact/
+          if-no-files-found: error
+          retention-days: 7
