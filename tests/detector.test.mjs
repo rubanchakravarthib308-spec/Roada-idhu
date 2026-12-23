@@ -33,3 +33,22 @@ test('precise location is opt-in, even for a live ride',()=>{
  assert.doesNotMatch(report(ride,false,false),/12\.92/);
  assert.match(report(ride,false,true),/12\.92/);
 });
+
+test('sensitive trial detects a moderate synthetic pulse standard misses',()=>{
+ const standard=new Detector(), sensitive=new Detector('sensitive');
+ prime(standard);prime(sensitive);
+ assert.equal(standard.process(4000,15,fix(4000)),null);
+ assert.ok(sensitive.process(4000,15,fix(4000)));
+});
+test('sensitive trial preserves moving GPS gating and debounce',()=>{
+ for(const f of [fix(4000,0),fix(4000,null),fix(-2000),fix(4000,8,60),null]){
+  const d=new Detector('sensitive');prime(d);assert.equal(d.process(4000,40,f),null);
+ }
+ const d=new Detector('sensitive');prime(d);
+ assert.ok(d.process(4000,15,fix(4000)));assert.equal(d.process(4020,-40,fix(4020)),null);
+});
+test('reports distinguish experimental sensitive ride from legacy standard',()=>{
+ const ride={...demoRide(),demo:false};
+ assert.match(report(ride,false,false),/Sensitivity: Standard/);
+ assert.match(report({...ride,sensitivity:'sensitive'},false,false),/Sensitive \(experimental\)/);
+});

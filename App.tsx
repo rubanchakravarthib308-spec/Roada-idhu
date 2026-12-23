@@ -4,17 +4,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { DeviceMotion } from 'expo-sensors';
 import { StatusBar } from 'expo-status-bar';
+import { useKeepAwake } from 'expo-keep-awake';
 import { Detector, demoRide, distanceMeters, protestTotal, report, validFix, verticalAcceleration } from './src/detector';
-import type { Fix, Impact, Ride } from './src/detector';
+import type { Fix, Impact, Ride, Sensitivity } from './src/detector';
 
 const STORAGE = 'tn-road-impact:rides:v1';
 type Phase = 'idle' | 'starting' | 'recording' | 'saving';
 type Session = { id: string; start: number; detector: Detector; location: Fix | null; distance: number;
-  impacts: Impact[]; subscriptions: Array<{remove():void}>; lastDisplay: number; sampleCount: number; dropped: number };
+  impacts: Impact[]; subscriptions: Array<{remove():void}>; lastDisplay: number; sampleCount: number; dropped: number; sensitivity: Sensitivity };
 const colors = { bg:'#F4F4ED', ink:'#152C2B', soft:'#527267', accent:'#BFE45F', card:'#FFFFFF', muted:'#E5E8DE' };
 const en = {
   title:'ROADA IDHU?', subtitle:'Voice of the road', language:'தமிழ்', intro:'Every jolt tells a story.',
-  safety:'Passenger-operated only. Start and stop safely when parked. Never aim for potholes. Keep the app in the foreground; recording stops if it goes inactive.',
+  safety:'Passenger-operated only. Start and stop safely when parked. Never aim for potholes. Keep the phone securely mounted and still; holding it may absorb jolts. Recording stops if the app goes inactive.',
+  standard:'Standard sensitivity', sensitive:'Higher sensitivity (trial)', sensitivityHint:'Higher sensitivity may flag more bumps and false positives. Select before starting.', awake:'Screen stays awake during recording. Manual lock or leaving the app ends and saves the ride.',
   privacy:'Ride data is stored on-device, not uploaded by the app. No login or ads. Location sharing is optional.',
   start:'Start ride', stop:'Stop & save', demo:'Try sample ride', history:'Ride history', empty:'No saved rides yet.',
   recording:'Ride recording', starting:'Waiting for permissions…', saving:'Saving…', status:'Suspected jolts',
@@ -29,7 +31,8 @@ const en = {
 };
 const ta: typeof en = {
   title:'ரோடா இது?', subtitle:'சாலையின் குரல்', language:'English', intro:'ஒவ்வொரு அதிர்வும் ஒரு கதை சொல்கிறது.',
-  safety:'பயணி மட்டுமே இயக்கவும். வாகனத்தை நிறுத்தி தொடங்கவும், முடிக்கவும். குழிகளை நோக்கிச் செல்ல வேண்டாம். செயலி திறந்திருக்க வேண்டும்.',
+  safety:'பயணி மட்டுமே இயக்கவும். வாகனத்தை நிறுத்தி தொடங்கவும், முடிக்கவும். குழிகளை நோக்கிச் செல்ல வேண்டாம். கைப்பேசியை அசையாமல் பாதுகாப்பாகப் பொருத்தவும். செயலியை விட்டு வெளியேறினால் பதிவு நிற்கும்.',
+  standard:'இயல்பான உணர்திறன்', sensitive:'அதிக உணர்திறன் (சோதனை)', sensitivityHint:'அதிக உணர்திறன் கூடுதல் அதிர்வுகளையும் தவறாகப் பதிவு செய்யலாம். தொடங்கும் முன் தேர்வு செய்யவும்.', awake:'பதிவின்போது திரை அணையாது. கைமுறையாகத் திரையைப் பூட்டினாலோ செயலியை விட்டு வெளியேறினாலோ பயணம் சேமிக்கப்படும்.',
   privacy:'பயணத் தரவு கைப்பேசியில் சேமிக்கப்படும்; செயலி அதை இணையத்தில் பதிவேற்றாது. கணக்கு, விளம்பரம் இல்லை. இடப் பகிர்வு விருப்பத்திற்குரியது.',
   start:'பயணத்தைத் தொடங்கு', stop:'நிறுத்தி சேமி', demo:'மாதிரி பயணம்', history:'பயண வரலாறு', empty:'சேமித்த பயணம் இல்லை.',
   recording:'பயணம் பதிவு செய்யப்படுகிறது', starting:'அனுமதிகளுக்காக காத்திருக்கிறது…', saving:'சேமிக்கிறது…', status:'சந்தேக அதிர்வுகள்',
@@ -50,8 +53,13 @@ function Button({label,onPress,secondary=false,disabled=false}:{label:string;onP
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({pressed})=>[s.button,secondary&&s.secondary,disabled&&{opacity:.5},pressed&&{opacity:.8}]}>
     <Text style={s.buttonText}>{label}</Text></Pressable>;
 }
+function RideKeepAwake() {
+  useKeepAwake('roada-active-ride', {suppressDeactivateWarnings:true});
+  return null;
+}
 export default function App() {
   const [tamil,setTamil] = useState(true);
+  const [sensitivity,setSensitivity] = useState<Sensitivity>('standard');
   const t = tamil ? ta : en;
   const [phase,setPhase] = useState<Phase>('idle');
   const phaseRef = useRef<Phase>('idle');
@@ -82,7 +90,7 @@ export default function App() {
     const x=session.current;
     if(!x || phaseRef.current!=='recording')return;
     changePhase('saving');session.current=null;x.subscriptions.forEach(sub=>sub.remove());
-    const ride:Ride={id:x.id,start:x.start,end:Date.now(),distance:x.distance,impacts:[...x.impacts],demo:false};
+    const ride:Ride={id:x.id,start:x.start,end:Date.now(),distance:x.distance,impacts:[...x.impacts],demo:false,sensitivity:x.sensitivity};
     if(mounted.current)setCurrent(ride);
     try{await persist([ride,...historyRef.current].slice(0,50));}
     catch{Alert.alert('Storage',t.storageError);}
@@ -103,8 +111,8 @@ export default function App() {
       if(!motion.granted || !location.granted)throw Error(t.denied);
       if(AppState.currentState!=='active')throw Error(t.fail);
       const now=Date.now();
-      x={id:'ride-'+now,start:now,detector:new Detector(),location:null,distance:0,
-        impacts:[],subscriptions:[],lastDisplay:0,sampleCount:0,dropped:0};
+      x={id:'ride-'+now,start:now,detector:new Detector(sensitivity),location:null,distance:0,
+        impacts:[],subscriptions:[],lastDisplay:0,sampleCount:0,dropped:0,sensitivity};
       const active=x;session.current=active;
       const gpsSub=await Location.watchPositionAsync({accuracy:Location.Accuracy.High,distanceInterval:3,timeInterval:1000},f=>{
         if(session.current!==active)return;
@@ -152,6 +160,7 @@ export default function App() {
   const lang=tamil?1:0;
   return <SafeAreaView style={s.safe}>
     <StatusBar style="dark"/>
+    {phase==='recording' && <RideKeepAwake/>}
     <ScrollView contentContainerStyle={s.page}>
       <View style={s.top}><View><Text style={s.brand}>{t.title}</Text><Text style={s.sub}>{t.subtitle}</Text></View>
       <Pressable accessibilityRole="button" onPress={()=>setTamil(!tamil)} style={s.lang}><Text style={s.strong}>{t.language}</Text></Pressable></View>
@@ -160,12 +169,15 @@ export default function App() {
         <Text style={s.big}>{metrics.count}</Text><Text style={s.onDark}>{t.status}</Text>
         <Text style={s.onDark}>{(metrics.distance/1000).toFixed(2)} km · ₹{metrics.total}</Text>
         <Text style={s.subDark}>{metrics.gps?t.ready:t.noGps} · {metrics.samples} samples</Text>
+        <Text style={s.subDark}>{sensitivity==='sensitive'?t.sensitive:t.standard}</Text>
+        {phase==='recording'&&<Text style={s.subDark}>{t.awake}</Text>}
         <Button label={t.stop} disabled={phase!=='recording'} onPress={()=>void finish()}/>
       </View>:current?<View style={s.card}><Button label={t.back} secondary onPress={()=>setCurrent(null)}/>
         {current.demo&&<Text style={s.badge}>{t.sample}</Text>}
         <Text style={s.heading}>{new Date(current.start).toLocaleDateString(tamil?'ta-IN':'en-IN')}</Text>
         <Text style={s.amount}>{value(current)}</Text><Text style={s.sub}>{t.score} · {current.impacts.length} {t.status}</Text>
         <Text style={s.small}>{t.warning}</Text><Text style={s.small}>{t.review}</Text>
+        {!current.demo&&<Text style={s.small}>{current.sensitivity==='sensitive'?t.sensitive:t.standard}</Text>}
         <Button label={t.share} onPress={()=>void share(current,false)}/>
         {!current.demo&&<Button label={t.shareLocation} secondary onPress={()=>Alert.alert(t.shareLocation,t.gpsWarning,[{text:t.cancel,style:'cancel'},{text:t.proceed,onPress:()=>void share(current,true)}])}/>}
         <Text style={s.heading}>{t.location}</Text>
@@ -175,7 +187,10 @@ export default function App() {
           {!current.demo&&<Button label={i.confirmed?t.undo:t.confirm} secondary onPress={()=>void updateImpact(index)}/>}
         </View>)}
       </View>:<>
-      <View style={s.hero}><Text style={s.kicker}>TAMIL NADU · v0.1</Text><Text style={s.head}>{t.intro}</Text><Text style={s.onDark}>{t.privacy}</Text>
+      <View style={s.hero}><Text style={s.kicker}>TAMIL NADU · v0.2</Text><Text style={s.head}>{t.intro}</Text><Text style={s.onDark}>{t.privacy}</Text>
+        <Button label={sensitivity==='standard'?'✓ '+t.standard:t.standard} secondary={sensitivity!=='standard'} onPress={()=>setSensitivity('standard')}/>
+        <Button label={sensitivity==='sensitive'?'✓ '+t.sensitive:t.sensitive} secondary={sensitivity!=='sensitive'} onPress={()=>setSensitivity('sensitive')}/>
+        <Text style={s.subDark}>{t.sensitivityHint}</Text>
         <Button disabled={!loaded} label={t.start} onPress={()=>void start()}/>
         <Button label={t.demo} secondary onPress={()=>setCurrent(demoRide())}/></View>
       <View style={s.card}><Text style={s.heading}>{t.history}</Text>

@@ -2,12 +2,13 @@
 // See LICENSE and NOTICE.md. This is a heuristic, not a pothole classifier.
 export type Vec = { x: number; y: number; z: number };
 export type Fix = { t: number; latitude: number; longitude: number; accuracy: number; speed: number | null };
+export type Sensitivity = 'standard' | 'sensitive';
 export type Severity = 'minor' | 'major' | 'severe';
 export type Impact = {
   t: number; severity: Severity; score: number; acceleration: number; jerk: number;
   latitude: number; longitude: number; accuracy: number; confirmed: boolean;
 };
-export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean };
+export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean; sensitivity?: Sensitivity };
 export const VERSION = 'tn-impact-v0.1';
 export function verticalAcceleration(linear: Vec, total: Vec): number | null {
   const g = { x: total.x - linear.x, y: total.y - linear.y, z: total.z - linear.z };
@@ -29,6 +30,8 @@ export function distanceMeters(a: Fix, b: Fix): number {
   return 6371000 * 2 * Math.asin(Math.sqrt(Math.max(0,Math.min(1,s))));
 }
 export class Detector {
+  private readonly sensitivity: Sensitivity;
+  constructor(sensitivity: Sensitivity = 'standard') { this.sensitivity = sensitivity; }
   private previous: number | null = null;
   private filtered = 0;
   private started: number | null = null;
@@ -48,8 +51,9 @@ export class Detector {
     this.filtered = .35 * acceleration + .65 * before;
     const jerk = (this.filtered-before)/dt;
     const a = Math.abs(this.filtered), j = Math.abs(jerk);
-    const aThreshold = Math.max(6.5, this.baseline*5);
-    const jThreshold = Math.max(55, this.jerkBaseline*5);
+    const sensitive = this.sensitivity === 'sensitive';
+    const aThreshold = Math.max(sensitive ? 4.5 : 6.5, this.baseline*(sensitive ? 4 : 5));
+    const jThreshold = Math.max(sensitive ? 35 : 55, this.jerkBaseline*(sensitive ? 4 : 5));
     if (t-this.started < 3000 || (a < aThreshold && j < jThreshold)) {
       this.baseline = .98*this.baseline + .02*a;
       this.jerkBaseline = .98*this.jerkBaseline + .02*j;
@@ -82,6 +86,7 @@ export function report(ride: Ride, tamil: boolean, includeLocations: boolean): s
     : ['ROADA IDHU? — '+(ride.demo?'SYNTHETIC DEMO':'Ride report'), 'Suspected road impacts: '+count,
        'Distance: '+(ride.distance/1000).toFixed(2)+' km', 'Satirical bill: ₹'+protestTotal(ride.impacts),
        'Independent prototype. Not a government document or compensation claim. Verify suspected potholes manually.'];
+  if(!ride.demo) lines.push(tamil ? ('உணர்திறன்: '+(ride.sensitivity==='sensitive'?'அதிகம் (சோதனை)':'இயல்பு')) : ('Sensitivity: '+(ride.sensitivity==='sensitive'?'Sensitive (experimental)':'Standard')));
   if(includeLocations && !ride.demo) for(const [idx,i] of ride.impacts.entries()) {
     lines.push((idx+1)+'. '+i.latitude.toFixed(5)+', '+i.longitude.toFixed(5)+' (±'+Math.round(i.accuracy)+'m; '+(i.confirmed?'user-confirmed':'unverified')+')');
   }
