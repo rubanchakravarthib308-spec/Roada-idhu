@@ -1,0 +1,9 @@
+{
+  "name": "roada-idhu-local-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "demo": "node server.mjs --demo"
+  }
+}
