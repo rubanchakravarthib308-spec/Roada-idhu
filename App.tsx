@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Linking, PermissionsAndroid, Platform, Pressable, SafeAreaView, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Keyboard, Linking, PermissionsAndroid, Platform, Pressable, SafeAreaView, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { DeviceMotion } from 'expo-sensors';
@@ -10,8 +10,11 @@ import type { Fix, Impact, Ride, Sensitivity } from './src/detector';
 import { nativeRecorder, type NativeStatus } from './src/nativeRecorder';
 import { classifyImpact, compareRoutes, type CompareRide } from './src/evidence';
 import { RouteTrace } from './src/RouteTrace';
+import { startRideDecision } from './src/startGate';
+import { MapCard, type MapPoint } from './src/MapCard';
 
 const STORAGE = 'tn-road-impact:rides:v1';
+const PROFILE_STORAGE='roada-vehicle-profile:v1';
 type Phase = 'idle' | 'starting' | 'recording' | 'saving';
 type Session = { id: string; start: number; detector: Detector; location: Fix | null; distance: number;
   impacts: Impact[]; subscriptions: Array<{remove():void}>; lastDisplay: number; sampleCount: number; dropped: number; sensitivity: Sensitivity; route?: Fix[]; routeTruncated?:boolean; setupKey?:string|null; stableMount:boolean };
@@ -66,7 +69,14 @@ export default function App() {
   const [recordRoute,setRecordRoute]=useState(false);
   const [stableMount,setStableMount]=useState(false);
   const [setup,setSetup]=useState('');
+  const [vehicleType,setVehicleType]=useState<'car'|'bike'|'other'>('car');
+  const [profileLoaded,setProfileLoaded]=useState(false);
   const [tab,setTab]=useState<'ride'|'history'>('ride');
+  const [mapEnabled,setMapEnabled]=useState(false);
+  const [mapBusy,setMapBusy]=useState(false);
+  const [mapPosition,setMapPosition]=useState<MapPoint|null>(null);
+  const mapAllowed=useRef(false);
+
   const [nativeMode,setNativeMode]=useState(false);
   const [nativePending,setNativePending]=useState(false);
   const nativeBusy=useRef(false);const nativeTransition=useRef(false);const lastNativeError=useRef('');const foreground=useRef(AppState.currentState==='active');
@@ -87,6 +97,9 @@ export default function App() {
   const changePhase = (p:Phase)=>{phaseRef.current=p;if(mounted.current)setPhase(p);};
   useEffect(()=>{
     mounted.current=true;
+    AsyncStorage.getItem(PROFILE_STORAGE).then(raw=>{
+      if(raw&&mounted.current){const v=JSON.parse(raw);if(typeof v.label==='string')setSetup(v.label.slice(0,80));if(['car','bike','other'].includes(v.type))setVehicleType(v.type);}
+    }).catch(()=>{}).finally(()=>{if(mounted.current)setProfileLoaded(true)});
     AsyncStorage.getItem(STORAGE).then(data=>{
       if(!mounted.current)return;
       if(data){const parsed:unknown=JSON.parse(data);
@@ -96,6 +109,7 @@ export default function App() {
     }).catch(()=>Alert.alert('Storage',en.storageError));
     return ()=>{mounted.current=false;session.current?.subscriptions.forEach(sub=>sub.remove());session.current=null;};
   },[]);
+  useEffect(()=>{if(profileLoaded){const timer=setTimeout(()=>void AsyncStorage.setItem(PROFILE_STORAGE,JSON.stringify({label:setup.slice(0,80),type:vehicleType})).catch(()=>{}),300);return()=>clearTimeout(timer);}},[setup,vehicleType,profileLoaded]);
   const finish = async () => {
     if(nativeMode&&nativeRecorder){try{changePhase('saving');await nativeRecorder.stopRide();}catch(e){changePhase('recording');Alert.alert(t.fail,String(e));}return;}
     const x=session.current;
@@ -117,6 +131,7 @@ export default function App() {
       if(status.recording||status.starting){
         setNativeMode(true);setNativePending(true);
         if(phaseRef.current!=='saving')changePhase(status.recording?'recording':'starting');
+        if(mapAllowed.current&&status.position)setMapPosition(status.position);
         setMetrics({distance:status.distance??0,count:status.count??0,total:status.total??0,gps:status.gps??false,samples:status.samples??0,routePoints:status.routePoints??0,speedKmh:typeof status.speedKmh==='number'&&Number.isFinite(status.speedKmh)&&status.speedKmh>=0?status.speedKmh:null});
         return;
       }
@@ -150,21 +165,37 @@ export default function App() {
   },[loaded,tamil,nativeMode]);
   const start = async () => {
     if(!loaded || nativePending || nativeBusy.current || phaseRef.current!=='idle')return;
-    changePhase('starting');setCurrent(null);
+    Keyboard.dismiss();changePhase('starting');setCurrent(null);
     let x: Session|null=null;
     nativeTransition.current=true;
     try {
-      const setupKey=stableMount&&setup.trim()?setup.trim().slice(0,80).toLowerCase()+'|mounted|'+sensitivity:null;
+      const setupKey=stableMount&&setup.trim()?vehicleType+'|'+setup.trim().slice(0,80).toLowerCase()+'|mounted|'+sensitivity:null;
       if(nativeRecorder){
-        const location=await Location.requestForegroundPermissionsAsync();
+        let permissionChanged=false;
+        let location=await Location.getForegroundPermissionsAsync();
+        if(!location.granted){
+          permissionChanged=true;
+          location=await Location.requestForegroundPermissionsAsync();
+        }
         if(!location.granted)throw Error(t.denied);
+        if(location.android?.accuracy==='coarse')throw Error(tamil?'துல்லியமான இட அனுமதி தேவை.':'Enable precise location for ride recording.');
         if(Platform.OS==='android'&&Number(Platform.Version)>=33){
           const perm=PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
           if(!await PermissionsAndroid.check(perm)){
+            permissionChanged=true;
             const result=await PermissionsAndroid.request(perm);
             if(result!==PermissionsAndroid.RESULTS.GRANTED)throw Error(tamil?'பதிவு அறிவிப்புக்கு அனுமதி தேவை.':'Notification permission is required for visible background recording.');
           }
         }
+        // Never launch the service in a permission-dialog transition. One
+        // explicit second tap after initial grants is safer than auto-start.
+        const decision=startRideDecision(permissionChanged,AppState.currentState??null);
+        if(decision==='retap'){
+          changePhase('idle');setNativePending(false);
+          Alert.alert(tamil?'அனுமதிகள் தயார்':'Permissions ready',tamil?'சரி அழுத்தி பயணத்தை மீண்டும் தொடங்கவும்.':'Tap OK, then Start ride again.');
+          return;
+        }
+        if(decision==='not-active')throw Error(tamil?'செயலியைத் திறந்து மீண்டும் தொடங்கவும்.':'Open ROADA IDHU, then tap Start ride again.');
         lastNativeError.current='';setNativeMode(true);setNativePending(true);
         await nativeRecorder.startRide('ride-'+Date.now(),sensitivity,recordRoute,stableMount,setupKey);
         return;
@@ -183,6 +214,7 @@ export default function App() {
         if(session.current!==active)return;
         const prior=active.location,next=readFix(f),now=Date.now();
         if(!validFix(next,now)){active.location=null;return;}
+        if(mapAllowed.current)setMapPosition({latitude:next.latitude,longitude:next.longitude,accuracy:next.accuracy});
         if(prior && validFix(prior,next.t) && next.t>prior.t && (prior.speed??0)>=1.5 && (next.speed??0)>=1.5) {
           const meters=distanceMeters(prior,next);
           if(meters>=3 && meters<200)active.distance+=meters;
@@ -223,6 +255,28 @@ export default function App() {
   const remove = (ride:Ride)=>Alert.alert(t.yes,t.confirmDelete,[
     {text:t.cancel,style:'cancel'},{text:t.remove,style:'destructive',onPress:()=>void persist(historyRef.current.filter(r=>r.id!==ride.id))
       .then(()=>{if(current?.id===ride.id)setCurrent(null);}).catch(()=>Alert.alert('Storage',t.storageError))}]);
+  const disableMap=()=>{mapAllowed.current=false;setMapEnabled(false);setMapPosition(null);};
+  const enableMap=()=>{
+    Alert.alert(tamil?'இணைய வரைபடம்':'Online map',tamil?'உங்கள் வரைபடப் பகுதி OpenStreetMap-க்கு அனுப்பப்படும். பயணப் பாதை சாதனத்தில் இருக்கும்.':'Map tiles request your visible area from OpenStreetMap. Exact saved routes and impact overlays stay on your device. You can turn the map off anytime.',[
+      {text:t.cancel,style:'cancel'},
+      {text:tamil?'திற':'Enable',onPress:()=>void (async()=>{
+        if(current?.route?.length||current?.impacts.length){mapAllowed.current=true;setMapEnabled(true);return;}
+        setMapBusy(true);
+        try{
+          let permission=await Location.getForegroundPermissionsAsync();
+          if(!permission.granted)permission=await Location.requestForegroundPermissionsAsync();
+          if(!permission.granted)throw Error(t.denied);
+          mapAllowed.current=true;setMapEnabled(true);
+          // One location read for the map; this does not start a ride.
+          const cached=await Location.getLastKnownPositionAsync({maxAge:60000,requiredAccuracy:100});
+          const fix=cached??await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced}),new Promise<never>((_,reject)=>setTimeout(()=>reject(Error('Location is still unavailable; try again outdoors.')),15000))]);
+          if(!mapAllowed.current)return;
+          setMapPosition({latitude:fix.coords.latitude,longitude:fix.coords.longitude,accuracy:fix.coords.accuracy??undefined});
+        }catch(e){disableMap();Alert.alert(t.fail,e instanceof Error?e.message:String(e));}
+        finally{setMapBusy(false);}
+      })()}
+    ]);
+  };
   const markCause=(index:number,userCause:Impact['userCause'])=>{
     if(!current||current.demo||phaseRef.current!=='idle')return;
     const next={...current,impacts:current.impacts.map((i,j)=>index===j?{...i,userCause}:i)};
@@ -241,11 +295,12 @@ export default function App() {
     <StatusBar style="dark"/>
     {phase==='recording' && <RideKeepAwake/>}
     <ScrollView contentContainerStyle={s.page}>
-      <View style={s.top}><View><Text style={s.brand}>{t.title}</Text><Text style={s.sub}>{t.subtitle} · v0.3</Text></View>
+      <View style={s.top}><View><Text style={s.brand}>{t.title}</Text><Text style={s.sub}>{t.subtitle} · v0.3.1</Text></View>
       <Pressable accessibilityRole="button" onPress={()=>setTamil(!tamil)} style={s.lang}><Text style={s.strong}>{t.language}</Text></Pressable></View>
       {phase==='idle'&&<View style={s.segment}><Pressable onPress={()=>{setTab('ride');setCurrent(null)}} style={[s.seg,tab==='ride'&&s.segActive]}><Text style={s.strong}>{tamil?'பயணம்':'Ride'}</Text></Pressable><Pressable onPress={()=>{setTab('history');setCurrent(null)}} style={[s.seg,tab==='history'&&s.segActive]}><Text style={s.strong}>{t.history}</Text></Pressable></View>}
+      {(phase!=='idle'||(tab==='ride'&&!current))&&<MapCard enabled={mapEnabled} position={mapPosition} speed={phase==='recording'?metrics.speedKmh:null} tamil={tamil} live={phase==='recording'} onEnable={enableMap} onDisable={disableMap} busy={mapBusy}/>}
       {phase!=='idle'?<View style={s.hero}><Text style={s.kicker}>{t.live}</Text>
-        <View style={s.liveHeader}><Text style={[s.head,s.flex]}>{phase==='starting'?t.starting:phase==='saving'?t.saving:t.recording}</Text><View accessibilityLabel={metrics.speedKmh===null?'GPS speed unavailable':Math.round(metrics.speedKmh)+' kilometres per hour'} style={s.speedCircle}><Text style={s.speedValue}>{metrics.speedKmh===null?'—':Math.round(metrics.speedKmh)}</Text><Text style={s.speedUnit}>km/h</Text></View></View>
+        <Text style={s.head}>{phase==='starting'?t.starting:phase==='saving'?t.saving:t.recording}</Text>
         <Text style={s.big}>{metrics.count}</Text><Text style={s.onDark}>{t.status}</Text>
         <Text style={s.onDark}>{(metrics.distance/1000).toFixed(2)} km · ₹{metrics.total}</Text>
         <Text style={s.subDark}>{metrics.gps?t.ready:t.noGps} · {metrics.samples} samples</Text>
@@ -265,7 +320,8 @@ export default function App() {
         {current.interrupted&&<Text style={s.small}>{tamil?'பதிவு இடையில் நிறுத்தப்பட்டது.':'Interrupted ride: last saved checkpoint recovered.'}</Text>}
         <View style={s.statRow}><View style={s.stat}><Text style={s.statValue}>{(current.distance/1000).toFixed(2)}</Text><Text style={s.small}>km</Text></View><View style={s.stat}><Text style={s.statValue}>{current.impacts.filter(i=>i.cause==='road-like').length}</Text><Text style={s.small}>{tamil?'சாலை போன்றவை':'Road-like'}</Text></View><View style={s.stat}><Text style={s.statValue}>{current.impacts.filter(i=>!i.cause||i.cause==='unknown').length}</Text><Text style={s.small}>{tamil?'தெரியவில்லை':'Unknown'}</Text></View></View>
         <Text style={s.heading}>{tamil?'பதிவு செய்த பாதை':'Saved route'}</Text>
-        {current.route&&current.route.length>1?<RouteTrace route={current.route} impacts={current.impacts} tamil={tamil}/>:<Text style={s.small}>{tamil?'வழித்தடம் சேமிக்கப்படவில்லை.':'No route saved (older ride or opt-out).'}</Text>}
+        {!current.demo&&(current.route?.length||current.impacts.length)?<MapCard enabled={mapEnabled} position={null} route={current.route} impacts={current.impacts} tamil={tamil} onEnable={enableMap} onDisable={disableMap} busy={mapBusy}/>:null}
+        {current.route&&current.route.length>1&&!mapEnabled?<RouteTrace route={current.route} impacts={current.impacts} tamil={tamil}/>:!current.route?.length?<Text style={s.small}>{tamil?'வழித்தடம் சேமிக்கப்படவில்லை.':'No route saved (older ride or opt-out).'}</Text>:null}
         {current.routeTruncated&&<Text style={s.small}>{tamil?'வழித்தட வரம்பு அடைந்தது.':'Route reached storage limit; excluded from comparison.'}</Text>}
         <Text style={s.heading}>{tamil?'முந்தைய பயண ஒப்பீடு':'Repeat route comparison'}</Text>
         {comparable?<><Text style={s.small}>{new Date(comparable.prior.start).toLocaleDateString()} · {Math.round(comparable.result.coverageB*100)}% matched</Text><Text style={s.statValue}>{comparable.result.roadLikePerKmA.toFixed(1)} → {comparable.result.roadLikePerKmB.toFixed(1)}</Text><Text style={s.small}>{tamil?'கி.மீ. ஒன்றுக்கு சந்தேக சாலை அதிர்வுகள்':'Suspected road-like events/km, not confirmed road condition. Zero does not prove smooth roads.'}</Text></>:<Text style={s.small}>{tamil?'அதே பாதையிலும் அதே வாகனத்திலும் இரண்டு முழு பதிவுகள் தேவை.':'Need two completed comparable routes: same setup, direction, speed and reliable GPS.'}</Text>}
@@ -282,15 +338,16 @@ export default function App() {
           {!current.demo&&<Button label={i.confirmed?t.undo:t.confirm} secondary onPress={()=>void updateImpact(index)}/>}
         </View>)}
       </View>:<>
-      {tab==='ride'&&<View style={s.hero}><Text style={s.kicker}>TAMIL NADU · v0.3</Text><Text style={s.head}>{t.intro}</Text><Text style={s.onDark}>{t.privacy}</Text>
-        <Button label={sensitivity==='standard'?'✓ '+t.standard:t.standard} secondary={sensitivity!=='standard'} onPress={()=>setSensitivity('standard')}/>
-        <Button label={sensitivity==='sensitive'?'✓ '+t.sensitive:t.sensitive} secondary={sensitivity!=='sensitive'} onPress={()=>setSensitivity('sensitive')}/>
+      {tab==='ride'&&<View style={s.hero}><View style={s.cardHeader}><View style={s.flex}><Text style={s.kicker}>{tamil?'பயண கட்டுப்பாடு':'RIDE CONTROL'}</Text><Text style={s.controlTitle}>{tamil?'பயணத்தைத் தொடங்கு':'Ready to ride?'}</Text></View><View style={s.localBadge}><Text style={s.localBadgeText}>{tamil?'தனிப்பட்டது':'PRIVATE'}</Text></View></View><Button disabled={!loaded||nativePending} label={t.start} onPress={()=>void start()}/><View style={s.segment}>
+        <Pressable accessibilityRole="button" onPress={()=>setSensitivity('standard')} style={[s.seg,sensitivity==='standard'&&s.segActive]}><Text style={s.strong}>{tamil?'இயல்பு':'Standard'}</Text></Pressable><Pressable accessibilityRole="button" onPress={()=>setSensitivity('sensitive')} style={[s.seg,sensitivity==='sensitive'&&s.segActive]}><Text style={s.strong}>{tamil?'அதிகம்':'Higher (trial)'}</Text></Pressable></View>
         <Text style={s.subDark}>{t.sensitivityHint}</Text>
         <View style={s.toggle}><View style={s.flex}><Text style={s.strong}>{tamil?'வழித்தடத்தைச் சேமி':'Remember this route'}</Text><Text style={s.small}>{tamil?'சரியான GPS பாதை இந்த சாதனத்தில் மட்டுமே.':'Stores exact GPS path on this device for repeat comparisons.'}</Text></View><Switch accessibilityLabel="Remember route" value={recordRoute} onValueChange={setRecordRoute}/></View>
         <View style={s.toggle}><View style={s.flex}><Text style={s.strong}>{tamil?'பாதுகாப்பாகப் பொருத்திய கைப்பேசி':'Phone securely mounted'}</Text><Text style={s.small}>{tamil?'கையில் இருந்தால் காரணம் தெரியாது.':'Handheld motion will remain unknown.'}</Text></View><Switch accessibilityLabel="Phone securely mounted" value={stableMount} onValueChange={setStableMount}/></View>
-        {stableMount&&<><TextInput accessibilityLabel="Vehicle and mount label" placeholder={tamil?'வாகனம் / பொருத்தும் இடம்':'Vehicle + mount nickname (e.g., car dash)'} value={setup} maxLength={80} onChangeText={setSetup} style={s.input}/><Text style={s.small}>{tamil?'அதே வாகனத்தில் அதே அமைப்புப் பெயர்.':'Use the same label only for the same vehicle and mount. No registration number needed.'}</Text></>}
+        <View style={s.profile}><Text style={s.strong}>{tamil?'வாகனம்':'Vehicle profile'}</Text><View style={s.row}>
+        {[['car',tamil?'கார்':'Car'],['bike',tamil?'பைக்':'Bike'],['other',tamil?'மற்றவை':'Other']].map(([k,label])=><Pressable key={k} style={[s.chip,vehicleType===k&&s.chipSelected]} onPress={()=>setVehicleType(k as 'car'|'bike'|'other')}><Text style={[s.strong,vehicleType===k&&{color:'white'}]}>{label}</Text></Pressable>)}</View>
+        <TextInput accessibilityLabel="Vehicle and mount label" placeholder={tamil?'வாகனம் / பொருத்தும் இடம்':'Vehicle + mount label (e.g. Car 1)'} value={setup} maxLength={80} onChangeText={setSetup} style={s.input}/>
+        <Text style={s.small}>{tamil?'சாதனத்தில் மட்டும் சேமிக்கப்படும்.':'Saved only on this phone. Same label for the same vehicle and mount; no registration number required.'}</Text></View>
         <Text style={s.small}>{nativeRecorder?(tamil?'Android பின்னணி பதிவு அறிவிப்புடன்.':'Android notification allows background recording; up to 4 hours.'):(tamil?'iOS / முன்னணி பதிவு மட்டும்.':'Foreground-only on this device.')}</Text>
-        <Button disabled={!loaded||nativePending} label={t.start} onPress={()=>void start()}/>
         <Button label={t.demo} secondary onPress={()=>setCurrent({...demoRide(),pricingVersion:'v3'})}/></View>}
       {tab==='history'&&<View style={s.card}><Text style={s.heading}>{t.history}</Text>
         {rides.length===0&&<Text style={s.small}>{t.empty}</Text>}
@@ -299,22 +356,23 @@ export default function App() {
           <View style={s.row}><Button label={t.show} secondary onPress={()=>setCurrent(r)}/><Button label={t.remove} secondary onPress={()=>remove(r)}/></View>
         </View>)}
       </View>}</>}
-      <View style={s.card}><Text style={s.small}>{t.safety}</Text><Text style={s.small}>{t.warning}</Text>
+      <View style={s.card}><Text style={s.small}>{t.safety}</Text><Text style={s.small}>{t.warning}</Text><Text style={s.small}>{t.privacy}</Text>
         <Button label={t.official} secondary disabled={phase!=='idle'} onPress={()=>void Linking.openURL('https://cmhelpline.tnega.org/portal/en/home').catch(()=>Alert.alert(t.fail))}/>
         <Text style={s.small}>{t.govt}</Text></View>
     </ScrollView>
   </SafeAreaView>;
 }
 const s=StyleSheet.create({
- safe:{flex:1,backgroundColor:colors.bg},page:{padding:22,paddingTop:36,gap:16,paddingBottom:40},top:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
+ safe:{flex:1,backgroundColor:colors.bg},page:{padding:16,paddingTop:32,gap:12,paddingBottom:40},top:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
  brand:{fontSize:28,color:colors.ink,fontWeight:'800',letterSpacing:-1},sub:{color:colors.soft,fontSize:14,marginTop:4},lang:{borderRadius:25,paddingHorizontal:16,paddingVertical:12,backgroundColor:colors.muted},
- hero:{backgroundColor:colors.card,borderRadius:24,padding:22,gap:14},kicker:{color:colors.accent,fontSize:12,fontWeight:'700',letterSpacing:1},
+ hero:{backgroundColor:colors.card,borderRadius:22,padding:16,gap:10},kicker:{color:colors.accent,fontSize:12,fontWeight:'700',letterSpacing:1},
  head:{fontSize:32,fontWeight:'800',color:colors.ink,lineHeight:40,letterSpacing:-1},big:{fontSize:58,fontWeight:'800',color:colors.accent},onDark:{fontSize:16,color:colors.ink,lineHeight:25},
  subDark:{color:colors.soft,fontSize:13},button:{backgroundColor:colors.accent,borderRadius:13,padding:14,alignItems:'center',minHeight:48},
  secondary:{backgroundColor:colors.muted},buttonText:{fontSize:15,fontWeight:'700',color:'#FFFFFF',textAlign:'center'},card:{backgroundColor:colors.card,padding:20,borderRadius:18,gap:12},
  heading:{color:colors.ink,fontSize:20,fontWeight:'800'},strong:{color:colors.ink,fontWeight:'700',fontSize:14},small:{color:colors.soft,fontSize:14,lineHeight:23},
  badge:{alignSelf:'flex-start',padding:8,backgroundColor:colors.accent,color:'#FFFFFF',fontWeight:'800'},amount:{fontSize:44,fontWeight:'900',color:colors.ink},
  liveHeader:{flexDirection:'row',alignItems:'center',gap:8},speedCircle:{width:76,height:76,borderRadius:38,borderWidth:3,borderColor:colors.accent,backgroundColor:'#F2F8FF',alignItems:'center',justifyContent:'center'},speedValue:{fontSize:26,fontWeight:'800',color:colors.ink},speedUnit:{fontSize:11,color:colors.soft,fontWeight:'600'},
+ profile:{backgroundColor:colors.bg,borderRadius:14,padding:12,gap:8},cardHeader:{flexDirection:'row',alignItems:'center',gap:10},controlTitle:{fontSize:22,fontWeight:'800',color:colors.ink,letterSpacing:-.5},localBadge:{backgroundColor:'#E5F5EC',borderRadius:10,padding:7},localBadgeText:{fontSize:10,fontWeight:'800',color:'#237B45'},
  chip:{backgroundColor:colors.bg,paddingVertical:9,paddingHorizontal:10,borderRadius:12},chipSelected:{backgroundColor:colors.accent},segment:{flexDirection:'row',backgroundColor:colors.muted,borderRadius:12,padding:4},seg:{flex:1,padding:10,alignItems:'center'},segActive:{backgroundColor:'white',borderRadius:9,elevation:2},
  toggle:{flexDirection:'row',alignItems:'center',gap:12,paddingVertical:8,borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.muted},flex:{flex:1},input:{backgroundColor:colors.bg,color:colors.ink,padding:12,borderRadius:12,fontSize:15},statRow:{flexDirection:'row',gap:6},stat:{flex:1,backgroundColor:colors.bg,borderRadius:12,padding:10},statValue:{fontSize:22,fontWeight:'800',color:colors.accent},
  impact:{borderTopColor:colors.muted,borderTopWidth:1,paddingVertical:12,gap:9},row:{flexDirection:'row',gap:10,flexWrap:'wrap'},

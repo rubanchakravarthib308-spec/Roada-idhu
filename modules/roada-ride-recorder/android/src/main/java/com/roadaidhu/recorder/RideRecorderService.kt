@@ -159,7 +159,11 @@ class RideRecorderService : Service(), SensorEventListener, LocationListener {
     val l=lastLocation?:return null;val t=SystemClock.elapsedRealtimeNanos()
     return if(l.hasAccuracy()&&l.accuracy.isFinite()&&l.accuracy>0&&l.accuracy<=25&&l.hasSpeed()&&l.speed.isFinite()&&l.speed>=0&&t>=l.elapsedRealtimeNanos&&t-l.elapsedRealtimeNanos<=5_000_000_000L)l.speed.toDouble()*3.6 else null
   }
-  private fun publish(){RideStore.status=JSONObject().put("recording",active).put("starting",false).put("rideId",id).put("distance",distance).put("count",count).put("total",total).put("samples",samples).put("dropped",dropped).put("gpsRejected",gpsRejected).put("gps",movingFix(lastLocation,SystemClock.elapsedRealtimeNanos())).put("routePoints",route.length()).put("speedKmh",gpsSpeedKmh()?:JSONObject.NULL).toString()}
+  private fun mapPosition():JSONObject?{
+    val l=lastLocation?:return null;val t=SystemClock.elapsedRealtimeNanos()
+    return if(l.hasAccuracy()&&l.accuracy.isFinite()&&l.accuracy>0&&l.accuracy<=25&&t>=l.elapsedRealtimeNanos&&t-l.elapsedRealtimeNanos<=5_000_000_000L&&l.latitude.isFinite()&&l.longitude.isFinite())JSONObject().put("latitude",l.latitude).put("longitude",l.longitude).put("accuracy",l.accuracy.toDouble()) else null
+  }
+  private fun publish(){RideStore.status=JSONObject().put("recording",active).put("starting",false).put("rideId",id).put("distance",distance).put("count",count).put("total",total).put("samples",samples).put("dropped",dropped).put("gpsRejected",gpsRejected).put("gps",movingFix(lastLocation,SystemClock.elapsedRealtimeNanos())).put("routePoints",route.length()).put("speedKmh",gpsSpeedKmh()?:JSONObject.NULL).put("position",mapPosition()?:JSONObject.NULL).toString()}
   private fun checkpoint(){val r=row?:return;val now=SystemClock.elapsedRealtimeNanos();r.put("end",epoch(now)).put("distance",distance).put("routeTruncated",routeTruncated).put("samples",samples).put("dropped",dropped).put("gpsRejected",gpsRejected);RideStore.write(this,r)}
   private fun cleanup(){worker.removeCallbacks(tick);runCatching{sensors.unregisterListener(this)};runCatching{locations.removeUpdates(this)};runCatching{wake?.let{if(it.isHeld)it.release()}};wake=null}
   @Suppress("DEPRECATION") private fun finish(reason:String?){

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.AtomicFile
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.functions.Queues
@@ -39,7 +41,13 @@ class RoadaRideRecorderModule : Module() {
     AsyncFunction("startRide") { id:String,sensitivity:String,recordRoute:Boolean,stableMount:Boolean,setupKey:String? ->
       require(id.isNotBlank()&&id.length<=128); require(setupKey==null||setupKey.length<=128);require(sensitivity=="standard"||sensitivity=="sensitive")
       val a=appContext.currentActivity?:error("Open ROADA IDHU before starting the ride")
-      check(a.hasWindowFocus()){"Start ride while ROADA IDHU is visible"}
+      // Window focus is not Activity visibility: permission dialogs, keyboard,
+      // and vendor overlays can make a visible/resumed Activity unfocused.
+      // Require a live resumed Activity; Android also enforces FGS start rules.
+      val lifecycle=(a as? LifecycleOwner)?.lifecycle
+      check(!a.isFinishing&&!a.isDestroyed&&lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED)==true){
+        "Open ROADA IDHU fully, then tap Start ride again"
+      }
       val c=context()
       check(c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED){"Precise location permission required"}
       if(Build.VERSION.SDK_INT>=33)check(c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED){"Allow notifications for visible recording and Stop action"}
