@@ -6,7 +6,8 @@
     "orientation": "portrait",
     "ios": {
       "bundleIdentifier": "in.roadaidhu.app",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "buildNumber": "1"
     },
     "android": {
       "package": "in.roadaidhu.app",
@@ -32,7 +33,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow ROADA IDHU? to record suspected road impact locations only during a ride."
+          "locationWhenInUsePermission": "Allow ROADA IDHU? to show your map when requested and record suspected road impacts during a ride.",
+          "locationAlwaysPermission": false,
+          "locationAlwaysAndWhenInUsePermission": false,
+          "isIosBackgroundLocationEnabled": false
         }
       ]
     ],
