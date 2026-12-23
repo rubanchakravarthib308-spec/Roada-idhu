@@ -50,3 +50,12 @@ test('fuel station dataset accepts only bounded local licensed points and never 
  const x=parsePoiData(JSON.stringify(sampleStations));assert.equal(x.stations.length,2);assert.equal(nearbyStations(null,h).length,0);assert.equal(nearbyStations(x,h).length,2);assert.equal(nearbyStations(x,{latitude:0,longitude:0}).length,0);
  assert.throws(()=>parsePoiData(JSON.stringify({...x,source:''})));assert.throws(()=>parsePoiData(JSON.stringify({...x,stations:[{...x.stations[0],latitude:200}]})));
 });
+test('manual V4 diagnostic report has nonidentifying tariff and stop metrics only',()=>{
+ const d=demoRide();const r={...d,demo:false,pricingVersion:'v4',vehicleProfile:{...p,nickname:'PRIVATE-PLATE',model:'MY PRIVATE MODEL',mountPosition:'PRIVATE POSITION',baseline:{expense:100,distanceKm:500,period:'PRIVATE PERIOD'}},tariff:{...tariffFor(p),period:'PRIVATE PERIOD'},stops:[{reason:'puncture',startedAt:d.start+1000,endedAt:d.start+61000,expense:250}]};
+ const raw=diagnosticReport(r),parsed=JSON.parse(raw);
+ assert.equal(parsed.vehicleClass,'bike');assert.equal(parsed.fuel,'petrol');assert.equal(parsed.tariff.source,'CEEW-2025-table-5');assert.ok(parsed.illustrativeTotal>0);
+ assert.deepEqual(parsed.stops,[{reason:'puncture',durationS:60,reportedExpense:250}]);assert.equal(parsed.impacts[0].episode,1);assert.equal(parsed.impacts[0].includedInIllustrativeTotal,true);
+ assert.doesNotMatch(raw,/PRIVATE|vehicle-test-12345|latitude|longitude|startedAt|endedAt|setupKey|mountPosition|nickname|model|period/);
+});
+
+test('new profile intentionally has no assumed vehicle tariff',()=>{const p=newProfile('vehicle-other-12345');assert.equal(p.vehicleClass,'other');assert.equal(p.fuel,'other');assert.equal(tariffFor(p),null);});
