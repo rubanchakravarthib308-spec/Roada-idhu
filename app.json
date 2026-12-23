@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "ரோடா இது? | ROADA IDHU?",
+    "slug": "roada-idhu",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "ios": {
+      "bundleIdentifier": "in.roadaidhu.app",
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "in.roadaidhu.app"
+    },
+    "plugins": [
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Allow ROADA IDHU? to measure road jolts only during a ride."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow ROADA IDHU? to record suspected road impact locations only during a ride."
+        }
+      ]
+    ]
+  }
+}

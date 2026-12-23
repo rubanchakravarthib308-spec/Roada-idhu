@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Detector, verticalAcceleration, validFix, distanceMeters, demoRide, protestTotal, report } from '../src/detector.ts';
+const fix=(t,speed=8,accuracy=10)=>({t,latitude:12.92,longitude:80.19,accuracy,speed});
+function prime(d) { for(let t=0;t<4000;t+=20) assert.equal(d.process(t, .1,fix(t)),null); }
+test('projects acceleration into gravity direction; stationary and horizontal movement rejected',()=>{
+ assert.equal(verticalAcceleration({x:0,y:0,z:5},{x:0,y:0,z:14.81}),5);
+ assert.equal(verticalAcceleration({x:5,y:0,z:0},{x:5,y:0,z:9.81}),0);
+ assert.equal(verticalAcceleration({x:0,y:0,z:0},{x:0,y:0,z:0}),null);
+});
+test('sharp moving impact emits GPS-tagged unconfirmed event; debounce',()=>{
+ const d=new Detector();prime(d);
+ const e=d.process(4000,40,fix(4000));assert.ok(e);assert.equal(e.confirmed,false);
+ assert.ok(e.score>0&&e.score<=100);assert.equal(d.process(4020,-40,fix(4020)),null);
+});
+test('stationary, unknown speed, stale and inaccurate GPS never geotag a jolt',()=>{
+ for(const f of [fix(4000,0),fix(4000,null),fix(-2000),fix(4000,8,60),null]){
+  const d=new Detector();prime(d);assert.equal(d.process(4000,40,f),null);
+ }
+});
+test('location validation and distance',()=>{
+ assert.ok(validFix(fix(1000),1100));assert.equal(validFix(fix(2000),1000),false);
+ assert.equal(distanceMeters(fix(1000),fix(1000)),0);
+ assert.ok(distanceMeters(fix(1000),{...fix(1000),latitude:12.921})>100);
+});
+test('out-of-order sensor samples ignored',()=>{const d=new Detector();prime(d);assert.equal(d.process(1000,99,fix(1000)),null);});
+test('demo is synthetic, satire deterministic, no coordinate share in demo',()=>{
+ const ride=demoRide();assert.equal(protestTotal(ride.impacts),260);
+ assert.match(report(ride,false,true),/SYNTHETIC DEMO/);assert.doesNotMatch(report(ride,false,true),/12\.92/);
+});
+test('precise location is opt-in, even for a live ride',()=>{
+ const ride={...demoRide(),demo:false};
+ assert.doesNotMatch(report(ride,false,false),/12\.92/);
+ assert.match(report(ride,false,true),/12\.92/);
+});

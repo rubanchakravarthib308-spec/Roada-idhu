@@ -1,0 +1,89 @@
+// Adapted in concept from Dear Gormint (MIT), copyright 2026 Pankaj Tanwar.
+// See LICENSE and NOTICE.md. This is a heuristic, not a pothole classifier.
+export type Vec = { x: number; y: number; z: number };
+export type Fix = { t: number; latitude: number; longitude: number; accuracy: number; speed: number | null };
+export type Severity = 'minor' | 'major' | 'severe';
+export type Impact = {
+  t: number; severity: Severity; score: number; acceleration: number; jerk: number;
+  latitude: number; longitude: number; accuracy: number; confirmed: boolean;
+};
+export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean };
+export const VERSION = 'tn-impact-v0.1';
+export function verticalAcceleration(linear: Vec, total: Vec): number | null {
+  const g = { x: total.x - linear.x, y: total.y - linear.y, z: total.z - linear.z };
+  const length = Math.hypot(g.x, g.y, g.z);
+  if (!Number.isFinite(length) || length < 6 || length > 13) return null;
+  const value = (linear.x*g.x + linear.y*g.y + linear.z*g.z) / length;
+  return Number.isFinite(value) ? value : null;
+}
+export function validFix(fix: Fix | null, t: number): fix is Fix {
+  return !!fix && Number.isFinite(fix.t) && t >= fix.t && t-fix.t <= 5000
+    && Number.isFinite(fix.latitude) && Math.abs(fix.latitude) <= 90
+    && Number.isFinite(fix.longitude) && Math.abs(fix.longitude) <= 180
+    && Number.isFinite(fix.accuracy) && fix.accuracy > 0 && fix.accuracy <= 25;
+}
+export function distanceMeters(a: Fix, b: Fix): number {
+  const rad = Math.PI / 180;
+  const dlat = (b.latitude - a.latitude)*rad, dlon = (b.longitude-a.longitude)*rad;
+  const s = Math.sin(dlat/2)**2 + Math.cos(a.latitude*rad)*Math.cos(b.latitude*rad)*Math.sin(dlon/2)**2;
+  return 6371000 * 2 * Math.asin(Math.sqrt(Math.max(0,Math.min(1,s))));
+}
+export class Detector {
+  private previous: number | null = null;
+  private filtered = 0;
+  private started: number | null = null;
+  private lastImpact = -Infinity;
+  private baseline = 0;
+  private jerkBaseline = 0;
+  process(t: number, acceleration: number, location: Fix | null): Impact | null {
+    if (!Number.isFinite(t) || !Number.isFinite(acceleration)) return null;
+    if (this.started === null) this.started = t;
+    const dt = this.previous === null ? 0 : (t-this.previous)/1000;
+    if (dt <= 0 || dt > .15) {
+      if (this.previous !== null && t < this.previous) return null;
+      this.previous = t; this.filtered = acceleration; return null;
+    }
+    this.previous = t;
+    const before = this.filtered;
+    this.filtered = .35 * acceleration + .65 * before;
+    const jerk = (this.filtered-before)/dt;
+    const a = Math.abs(this.filtered), j = Math.abs(jerk);
+    const aThreshold = Math.max(6.5, this.baseline*5);
+    const jThreshold = Math.max(55, this.jerkBaseline*5);
+    if (t-this.started < 3000 || (a < aThreshold && j < jThreshold)) {
+      this.baseline = .98*this.baseline + .02*a;
+      this.jerkBaseline = .98*this.jerkBaseline + .02*j;
+    }
+    if (t-this.started < 3000 || t-this.lastImpact < 650
+       || a < aThreshold || j < jThreshold
+       || !validFix(location,t) || location.speed === null || !Number.isFinite(location.speed) || location.speed < 1.5) return null;
+    this.lastImpact = t;
+    const score = Math.min(100, Math.round(25*a/aThreshold + 20*j/jThreshold));
+    return {t,severity:score<55?'minor':score<78?'major':'severe',score,acceleration:this.filtered,jerk,
+      latitude:location.latitude,longitude:location.longitude,accuracy:location.accuracy,confirmed:false};
+  }
+}
+export function protestTotal(impacts: Impact[]): number {
+  return impacts.reduce((total,i)=>total+({minor:10,major:50,severe:200}[i.severity]),0);
+}
+export function demoRide(): Ride {
+  const start = Date.now();
+  const points: Array<[Severity,number]> = [['minor',52],['major',66],['severe',90]];
+  return {id:'demo-'+start,start,end:start+180000,distance:1800,demo:true,
+    impacts:points.map(([severity,score],i)=>({t:start+(i+1)*30000, severity,score,acceleration:8+i*3,jerk:80+i*25,
+    latitude:12.92+i*.001,longitude:80.19,accuracy:10,confirmed:false}))};
+}
+export function report(ride: Ride, tamil: boolean, includeLocations: boolean): string {
+  const count = ride.impacts.length;
+  const lines = tamil
+    ? ['ரோடா இது? — '+(ride.demo?'மாதிரி தரவு':'பயண அறிக்கை'), 'சந்தேகிக்கப்படும் சாலை அதிர்வுகள்: '+count,
+       'தூரம்: '+(ride.distance/1000).toFixed(2)+' கி.மீ.', 'நகைச்சுவைக் கணக்கு: ₹'+protestTotal(ride.impacts),
+       'இது அரசு ஆவணம் அல்ல; இழப்பீட்டுக் கோரிக்கையும் அல்ல. குழிகளை நேரில் சரிபார்க்கவும்.']
+    : ['ROADA IDHU? — '+(ride.demo?'SYNTHETIC DEMO':'Ride report'), 'Suspected road impacts: '+count,
+       'Distance: '+(ride.distance/1000).toFixed(2)+' km', 'Satirical bill: ₹'+protestTotal(ride.impacts),
+       'Independent prototype. Not a government document or compensation claim. Verify suspected potholes manually.'];
+  if(includeLocations && !ride.demo) for(const [idx,i] of ride.impacts.entries()) {
+    lines.push((idx+1)+'. '+i.latitude.toFixed(5)+', '+i.longitude.toFixed(5)+' (±'+Math.round(i.accuracy)+'m; '+(i.confirmed?'user-confirmed':'unverified')+')');
+  }
+  return lines.join('\n');
+}
