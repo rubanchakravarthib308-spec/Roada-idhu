@@ -27,6 +27,7 @@ internal object RideStore {
     val r=read(c)?:return null
     if(r.optString("state")=="active") {
       r.put("state","interrupted").put("interrupted",true).put("interruptionReason","Recording interrupted by Android; last saved data recovered")
+      r.optJSONArray("stops")?.let{if(it.length()>0){val stop=it.optJSONObject(it.length()-1);if(stop!=null&&!stop.has("endedAt"))stop.put("endedAt",r.optLong("end",stop.optLong("startedAt")))}}
       write(c,r)
     }
     return r.toString()
@@ -38,8 +39,8 @@ class RoadaRideRecorderModule : Module() {
   private fun context(): Context = appContext.reactContext?.applicationContext ?: error("Android context unavailable")
   override fun definition()=ModuleDefinition {
     Name("RoadaRideRecorder")
-    AsyncFunction("startRide") { id:String,sensitivity:String,recordRoute:Boolean,stableMount:Boolean,setupKey:String? ->
-      require(id.isNotBlank()&&id.length<=128); require(setupKey==null||setupKey.length<=128);require(sensitivity=="standard"||sensitivity=="sensitive")
+    AsyncFunction("startRide") { id:String,sensitivity:String,recordRoute:Boolean,stableMount:Boolean,setupKey:String?,metadata:String ->
+      require(metadata.length<=4096);require(id.isNotBlank()&&id.length<=128); require(setupKey==null||setupKey.length<=128);require(sensitivity=="standard"||sensitivity=="sensitive")
       val a=appContext.currentActivity?:error("Open ROADA IDHU before starting the ride")
       // Window focus is not Activity visibility: permission dialogs, keyboard,
       // and vendor overlays can make a visible/resumed Activity unfocused.
@@ -53,13 +54,15 @@ class RoadaRideRecorderModule : Module() {
       if(Build.VERSION.SDK_INT>=33)check(c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED){"Allow notifications for visible recording and Stop action"}
       if(Build.VERSION.SDK_INT>=24)check(c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()){"Enable notifications to record while using other apps"}
       RideStore.reserve(c)
-      try { val i=Intent(c,RideRecorderService::class.java).setAction(RideRecorderService.START).putExtra("id",id).putExtra("sensitivity",sensitivity).putExtra("recordRoute",recordRoute).putExtra("stableMount",stableMount).putExtra("setupKey",setupKey)
+      try { val i=Intent(c,RideRecorderService::class.java).setAction(RideRecorderService.START).putExtra("id",id).putExtra("sensitivity",sensitivity).putExtra("recordRoute",recordRoute).putExtra("stableMount",stableMount).putExtra("setupKey",setupKey).putExtra("metadata",metadata)
         if(Build.VERSION.SDK_INT>=26)c.startForegroundService(i) else c.startService(i)
       }catch(e:Exception){RideStore.reset(e.message?:"Could not start ride");throw e}
       Unit
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("getStatus"){ RideStore.status }
-    AsyncFunction("stopRide"){ val c=context(); if(RideStore.recording||RideStore.starting)c.startService(Intent(c,RideRecorderService::class.java).setAction(RideRecorderService.STOP));Unit }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stopRide"){ expense:Double? -> val c=context(); if(RideStore.recording||RideStore.starting){val i=Intent(c,RideRecorderService::class.java).setAction(RideRecorderService.STOP);if(expense!=null)i.putExtra("expense",expense);c.startService(i)};Unit }.runOnQueue(Queues.MAIN)
+    AsyncFunction("pauseRide"){ reason:String -> val c=context();if(RideStore.recording)c.startService(Intent(c,RideRecorderService::class.java).setAction(RideRecorderService.PAUSE).putExtra("reason",reason));Unit }.runOnQueue(Queues.MAIN)
+    AsyncFunction("resumeRide"){ expense:Double? -> val c=context();if(RideStore.recording){val i=Intent(c,RideRecorderService::class.java).setAction(RideRecorderService.RESUME);if(expense!=null)i.putExtra("expense",expense);c.startService(i)};Unit }.runOnQueue(Queues.MAIN)
     AsyncFunction("readCompletedRide"){ RideStore.completed(context()) }
     AsyncFunction("ackCompletedRide"){ id:String -> RideStore.ack(context(),id);Unit }
   }
