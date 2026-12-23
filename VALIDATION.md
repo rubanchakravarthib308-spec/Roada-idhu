@@ -14,5 +14,8 @@
 ## V0.2 follow-up
 - Added ride-only keep-awake component using Expo KeepAwake; AppState auto-save remains. Phone timeout behavior requires a physical 30-second retest.
 - Optional sensitive trial: lower detection floors; retains GPS, debounce and warmup gating. Ten synthetic tests passed, including a moderate pulse missed by standard mode, GPS gating, debounce and report labeling. Synthetic evidence is not evidence of actual pothole accuracy.
-- TypeScript check and Android/iOS Metro exports passed. Custom full-size and Android adaptive launcher assets generated and configured. Native APK build and physical V0.2 validation pending.
-- Upgrade signing: V0.1 certificate digest matches the current prototype debug keystore; native V0.2 APK still must be verified.
+- TypeScript check and Android/iOS Metro exports passed. Custom full-size and Android adaptive launcher assets generated and configured. Native build passed; physical V0.2 validation pending.
+- Upgrade signing: V0.1 certificate digest matches the current prototype debug keystore; V0.2 APK signature verified and certificate matches V0.1.
+- Android release-mode test APK: Gradle assembleRelease succeeded, 317 tasks. Package in.roadaidhu.app, versionName 0.2.0, versionCode 2, APK v2 signature verified, ARM64/ARMv7, min API 24, target API 36. ZIP integrity passed. Android allowBackup remains false; no overlay, external storage or background location permission. KeepAwakeModule present in APK.
+- V0.2 APK: roada-idhu-v0.2-android-test.apk, 37,429,177 bytes, SHA-256 69949f2ab13db1c9b2962975e689bbf9619bb0a95b1acb5ec1a7f3d724ef3600.
+- Physical timeout and detection sensitivity retest not performed; APK remains owner-only. No public release, paid tooling or store deployment.
