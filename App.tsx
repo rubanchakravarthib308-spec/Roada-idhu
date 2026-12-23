@@ -16,7 +16,7 @@ import { VehiclePanel, Dropdown, optionLabel } from './src/VehiclePanel';
 import { newProfile, profileKey, tariffFor, weightedValue, money, stopReasons, validExpense, vehicleClasses, fuels, mounts, type VehicleProfile, type TariffSnapshot, type StopReason, type RideStop } from './src/vehicle';
 import { groupImpacts, recurringCandidates } from './src/rideInsights';
 import { nearbyStations, sampleStations, parsePoiData, type LocalPoiData } from './src/fuelPOIs';
-import { BetaSyncPanel, useBetaSync } from './src/BetaSyncPanel';
+import { BetaSyncPanel } from './src/BetaSyncPanel';
 import { bundledFuelPOIs } from './src/bundledFuelPOIs';
 
 const STORAGE = 'tn-road-impact:rides:v1';
@@ -32,7 +32,7 @@ const en = {
   title:'ROADA IDHU?', subtitle:'Voice of the road', language:'தமிழ்', intro:'Every jolt tells a story.',
   safety:'Passenger-operated only. Start and stop safely when parked. Never aim for potholes. Keep the phone securely mounted and still; holding it may absorb jolts. On Android, use the visible ride notification to stop. On iOS, leaving the app ends the ride.',
   standard:'Standard sensitivity', sensitive:'Higher sensitivity (trial)', sensitivityHint:'Higher sensitivity may flag more bumps and false positives. Select before starting.', awake:'Screen stays awake during recording on this device. Leaving the app or locking ends a foreground ride.',
-  privacy:'Local by default. Private beta sync requires explicit opt-in and an enrolled account.',
+  privacy:'Ride data stays on this device. No automatic uploads.',
   start:'Start ride', stop:'Stop & save', demo:'Try sample ride', history:'Ride history', empty:'No saved rides yet.',
   recording:'Ride recording', starting:'Waiting for permissions…', saving:'Saving…', status:'Suspected jolts',
   distance:'Distance', score:'Satirical total', warning:'Suspected impacts, not verified potholes. This is not an official invoice or compensation claim.',
@@ -48,7 +48,7 @@ const ta: typeof en = {
   title:'ரோடா இது?', subtitle:'சாலையின் குரல்', language:'English', intro:'ஒவ்வொரு அதிர்வும் ஒரு கதை சொல்கிறது.',
   safety:'பயணி மட்டுமே இயக்கவும். வாகனத்தை நிறுத்தி தொடங்கவும், முடிக்கவும். குழிகளை நோக்கிச் செல்ல வேண்டாம். கைப்பேசியை அசையாமல் பாதுகாப்பாகப் பொருத்தவும். Android-ல் பயண அறிவிப்பைப் பயன்படுத்தி நிறுத்தவும்; iOS-ல் செயலியை விட்டு வெளியேறினால் பதிவு நிற்கும்.',
   standard:'இயல்பான உணர்திறன்', sensitive:'அதிக உணர்திறன் (சோதனை)', sensitivityHint:'அதிக உணர்திறன் கூடுதல் அதிர்வுகளையும் தவறாகப் பதிவு செய்யலாம். தொடங்கும் முன் தேர்வு செய்யவும்.', awake:'பதிவின்போது திரை அணையாது. கைமுறையாகத் திரையைப் பூட்டினாலோ செயலியை விட்டு வெளியேறினாலோ பயணம் சேமிக்கப்படும்.',
-  privacy:'தரவு சாதனத்தில் மட்டும்; தனிப்பட்ட சோதனை பதிவேற்றம் ஒப்புதலுடன் மட்டும்.',
+  privacy:'தரவு சாதனத்தில் மட்டும். தானியங்கி பதிவேற்றம் இல்லை.',
   start:'பயணத்தைத் தொடங்கு', stop:'நிறுத்தி சேமி', demo:'மாதிரி பயணம்', history:'பயண வரலாறு', empty:'சேமித்த பயணம் இல்லை.',
   recording:'பயணம் பதிவு செய்யப்படுகிறது', starting:'அனுமதிகளுக்காக காத்திருக்கிறது…', saving:'சேமிக்கிறது…', status:'சந்தேக அதிர்வுகள்',
   distance:'தூரம்', score:'நகைச்சுவைத் தொகை', warning:'பதிவான அதிர்வுகள் உறுதியான குழிகள் அல்ல. இது அரசு ரசீதோ இழப்பீட்டு கோரிக்கையோ அல்ல.',
@@ -93,7 +93,7 @@ export default function App() {
   const [livePins,setLivePins]=useState<MapImpact[]>([]);
   const [calibration,setCalibration]=useState<Ride['calibration']>();
   
-  const beta=useBetaSync();
+
   const [profileLoaded,setProfileLoaded]=useState(false);
   const [tab,setTab]=useState<'ride'|'history'>('ride');
   const [mapEnabled,setMapEnabled]=useState(false);
@@ -147,7 +147,7 @@ export default function App() {
     if(x.paused&&x.stops.length){const st=x.stops[x.stops.length-1];st.endedAt=Date.now();if(expense!==undefined&&expense!==null)st.expense=expense;}
     const ride:Ride={id:x.id,start:x.start,end:Date.now(),distance:x.distance,impacts:[...x.impacts],demo:false,interrupted:fromBackground||undefined,interruptionReason:fromBackground?'Foreground recorder left app':undefined,sensitivity:x.sensitivity,pricingVersion:'v4',route:x.route,routeTruncated:x.routeTruncated,setupKey:x.setupKey,stableMount:x.stableMount,vehicleProfile:x.vehicleProfile,tariff:x.tariff,stops:x.stops,samples:x.sampleCount,dropped:x.dropped};
     if(mounted.current)setCurrent(ride);setDetailsOpen(false);setTab('history');
-    try{await persist([ride,...historyRef.current].slice(0,50));await beta.completed(ride);}
+    try{await persist([ride,...historyRef.current].slice(0,50));}
     catch{Alert.alert('Storage',t.storageError);}
     finally{setPaused(false);setStopExpense('');changePhase('idle');}
   };
@@ -177,7 +177,7 @@ export default function App() {
           const decision=e&&Number.isFinite(e.speedDeltaMs)&&Number.isFinite(e.bearingDeltaDeg)?classifyImpact(e):{cause:'unknown' as const,reason:'insufficient evidence'};
           return {...i,cause:decision.cause,causeReason:decision.reason};
         })};
-        if(!existing){await persist([ride,...historyRef.current].slice(0,50));await beta.completed(ride);}
+        if(!existing){await persist([ride,...historyRef.current].slice(0,50));}
         await nativeRecorder.ackCompletedRide(item.id);setCurrent(ride);setDetailsOpen(false);setTab('history');setNativePending(false);setPaused(false);setStopExpense('');changePhase('idle');
       }else if(!session.current){setNativePending(false);if(phaseRef.current!=='idle')changePhase('idle');}
       if(status.error&&status.error!==lastNativeError.current){lastNativeError.current=status.error;Alert.alert(t.fail,status.error);}
@@ -193,7 +193,7 @@ export default function App() {
     const interval=setInterval(()=>void syncNative(),700);
     if(loaded)void syncNative();
     return ()=>{sub.remove();clearInterval(interval)};
-  },[loaded,tamil,nativeMode,beta.ready]);
+  },[loaded,tamil,nativeMode]);
   const start = async () => {
     if(!loaded || !profileLoaded || nativePending || nativeBusy.current || phaseRef.current!=='idle')return;
     Keyboard.dismiss();changePhase('starting');setCurrent(null);setMetrics({distance:0,count:0,total:null,gps:false,samples:0,routePoints:0,speedKmh:null});
@@ -383,7 +383,7 @@ export default function App() {
         <Pressable accessibilityRole="button" onPress={()=>setSensitivity('standard')} style={[s.seg,sensitivity==='standard'&&s.segActive]}><Text style={s.strong}>{tamil?'இயல்பு':'Standard'}</Text></Pressable><Pressable accessibilityRole="button" onPress={()=>setSensitivity('sensitive')} style={[s.seg,sensitivity==='sensitive'&&s.segActive]}><Text style={s.strong}>{tamil?'அதிகம்':'Higher (trial)'}</Text></Pressable></View>
         <View style={s.toggle}><Text style={[s.strong,s.flex]}>{tamil?'வழித்தடத்தைச் சேமி':'Remember route (local)'}</Text><Switch accessibilityLabel="Remember route" value={recordRoute} onValueChange={setRecordRoute}/></View>
         <VehiclePanel profile={profile} profiles={profiles} tamil={tamil} open={profileOpen} onToggle={()=>setProfileOpen(!profileOpen)} onChange={replaceProfile} onSelect={setActiveProfileId} onAdd={addProfile}/>
-        <Text style={s.small}>{nativeRecorder?(tamil?'Android பின்னணி பதிவு':'Android background recording'):(tamil?'முன்னணி பதிவு மட்டும்':'Foreground-only recording')} · {beta.state.consent.enabled?(tamil?'சோதனை நிலுவை: ':'Beta queued: ')+beta.state.queued:(tamil?'சாதனத்தில் மட்டும்':'Local only')}</Text>
+        <Text style={s.small}>{nativeRecorder?(tamil?'Android பின்னணி பதிவு':'Android background recording'):(tamil?'முன்னணி பதிவு மட்டும்':'Foreground-only recording')} · {tamil?'சாதனத்தில் மட்டும்':'Local only'}</Text>
         <Button label={t.demo} secondary onPress={()=>{setCurrent({...demoRide(),pricingVersion:'v4',vehicleProfile:{...profile},tariff:tariffFor(profile)});setDetailsOpen(false)}}/></View>}
       {tab==='history'&&<View style={s.card}><Text style={s.heading}>{t.history}</Text>
         <Text style={s.small}>{repeated.length} {tamil?'மீண்டும் பதிவான இடங்கள்':'recent repeat candidate locations'} · {tamil?'உறுதி செய்யப்படவில்லை':'unverified'}</Text>
@@ -395,7 +395,7 @@ export default function App() {
       </View>}</>}
       {phase==='idle'&&<View style={s.card}><Pressable accessibilityRole="button" onPress={()=>setInfoOpen(!infoOpen)}><Text style={s.strong}>ⓘ {tamil?'தகவல் / அமைப்புகள்':'Info & Settings'} {infoOpen?'⌃':'⌄'}</Text></Pressable>
        {infoOpen&&<><Text style={s.small}>{t.safety}</Text><Text style={s.small}>{t.warning}</Text><Text style={s.small}>{t.privacy}</Text><Text style={s.small}>{t.sensitivityHint}</Text><Text style={s.small}>{tamil?'கணக்கு மதிப்பீடு மட்டுமே.':'Scenario: 25% baseline / five weighted events per km; severity weights 1/2/3/5. Not a charge or actual loss.'}</Text>
-        <BetaSyncPanel beta={beta} tamil={tamil}/>
+        <BetaSyncPanel tamil={tamil}/>
         <Pressable onPress={()=>setPoiEdit(!poiEdit)}><Text style={s.strong}>{tamil?'உள்ளூர் எரிபொருள் தரவு':'Local fuel POI dataset'} {poiEdit?'⌃':'⌄'}</Text></Pressable>
         {poiEdit&&<><Text style={s.small}>Paste licensed JSON: source, license, stations [{'{id,name,latitude,longitude,fuel:["petrol","ev"]}'}]. Max 500. No live search or availability guarantee.</Text><TextInput accessibilityLabel="Licensed station JSON" multiline value={poiInput} onChangeText={setPoiInput} style={[s.input,{minHeight:100}]} placeholder="JSON dataset"/><Button label="Save local stations" onPress={()=>{try{const data=parsePoiData(poiInput);void AsyncStorage.setItem(POI_STORAGE,JSON.stringify(data)).then(()=>{setPoiData(data);setPoiInput('');setPoiEdit(false)}).catch(()=>Alert.alert(t.storageError))}catch(e){Alert.alert('Invalid stations',String(e))}}}/><Button label="Clear station dataset" secondary onPress={()=>void AsyncStorage.removeItem(POI_STORAGE).then(()=>setPoiData(bundledFuelPOIs))}/></>}
         <Button label={t.official} secondary onPress={()=>void Linking.openURL('https://cmhelpline.tnega.org/portal/en/home').catch(()=>Alert.alert(t.fail))}/><Text style={s.small}>{t.govt}</Text></>}
