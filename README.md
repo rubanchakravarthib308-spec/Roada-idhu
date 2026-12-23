@@ -20,11 +20,11 @@ npx expo start
 ```
 Scan the QR code from Expo Go on Android or with the iPhone camera. Keep the phone and developer machine on the same network. For iOS, sign in to the same free Expo account in Expo Go and Expo CLI when required by Expo SDK 58. If LAN connectivity fails, try Expo's documented tunnel mode; no paid account is required for Expo Go.
 
-**No stores:** Android can test in Expo Go or build a signed Android APK for lawful sideloading; standalone APK not built here. On iOS, Expo Go can run the development project without distributing an independent iOS app. A GitHub repository by itself does not install an iPhone app for every member of the public. Standalone iOS distribution requires Apple's supported signing/distribution route. No Apple membership or Google Play developer account has been purchased.
+**No stores:** Android can test in Expo Go or install the private v0.1 standalone test APK. See VALIDATION.md for its SHA-256 and limitations. The APK is debug-signed for testing, not production distribution. On iOS, Expo Go can run the development project without distributing an independent iOS app. A GitHub repository by itself does not install an iPhone app for every member of the public. Standalone iOS distribution requires Apple's supported signing/distribution route. No Apple membership or Google Play developer account has been purchased.
 
 ## Safety and privacy
 Operate only when parked or by a passenger. Do not deliberately hit potholes, interact while driving, or use a mount that can damage the phone. [Apple motorcycle vibration warning](https://support.apple.com/en-in/102175).
-Motion and location recording only during foreground rides; it stops/saves on inactivity. No automatic background recording. Location is personally sensitive, local storage is not encrypted; delete rides if necessary. Share only when desired, never a home address or sensitive journey. GPS is approximate; do not identify or accuse a road authority from an unverified impact. Official reporting is separate.
+Motion and location recording only during foreground rides; it stops/saves on inactivity. No automatic background recording. The app does not upload ride data. Android app-data backup is disabled; OS-level transfer/backup behavior may differ by platform. Location is personally sensitive, local storage is not encrypted; delete rides if necessary. Share only when desired, never a home address or sensitive journey. GPS is approximate; do not identify or accuse a road authority from an unverified impact. Official reporting is separate.
 
 This detects road jolts, not confirmed potholes. Braking, speed bumps, road joints, device position, and vehicle suspension affect the output. It is not a road safety warning system. Consult official road authorities and road signs.
 
@@ -35,6 +35,6 @@ npm run typecheck
 npm test
 npx expo export --platform android --platform ios
 ```
-No native binary, device test, accuracy result, government integration or production release is claimed. Test on real devices before sharing with the public. Collect consented labelled rides on normal journeys, compare suspected impacts against independently verified road defects and speed breakers, measure false positives and missed detections, then calibrate per device/vehicle. Do not upload personal ride histories to GitHub.
+A standalone Android test APK is built and signature-verified; physical device testing, accuracy, government integration and production release are not claimed. iOS has no standalone binary. Test on real devices before sharing with the public. Collect consented labelled rides on normal journeys, compare suspected impacts against independently verified road defects and speed breakers, measure false positives and missed detections, then calibrate per device/vehicle. Do not upload personal ride histories to GitHub.
 
 See VALIDATION.md for run results.

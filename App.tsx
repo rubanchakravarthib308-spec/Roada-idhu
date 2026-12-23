@@ -15,7 +15,7 @@ const colors = { bg:'#F4F4ED', ink:'#152C2B', soft:'#527267', accent:'#BFE45F', 
 const en = {
   title:'ROADA IDHU?', subtitle:'Voice of the road', language:'தமிழ்', intro:'Every jolt tells a story.',
   safety:'Passenger-operated only. Start and stop safely when parked. Never aim for potholes. Keep the app in the foreground; recording stops if it goes inactive.',
-  privacy:'Your ride stays on this phone. No login, cloud, or ads. Location sharing is optional.',
+  privacy:'Ride data is stored on-device, not uploaded by the app. No login or ads. Location sharing is optional.',
   start:'Start ride', stop:'Stop & save', demo:'Try sample ride', history:'Ride history', empty:'No saved rides yet.',
   recording:'Ride recording', starting:'Waiting for permissions…', saving:'Saving…', status:'Suspected jolts',
   distance:'Distance', score:'Satirical total', warning:'Suspected impacts, not verified potholes. This is not an official invoice or compensation claim.',
@@ -30,7 +30,7 @@ const en = {
 const ta: typeof en = {
   title:'ரோடா இது?', subtitle:'சாலையின் குரல்', language:'English', intro:'ஒவ்வொரு அதிர்வும் ஒரு கதை சொல்கிறது.',
   safety:'பயணி மட்டுமே இயக்கவும். வாகனத்தை நிறுத்தி தொடங்கவும், முடிக்கவும். குழிகளை நோக்கிச் செல்ல வேண்டாம். செயலி திறந்திருக்க வேண்டும்.',
-  privacy:'பயணத் தரவு உங்கள் கைப்பேசியிலேயே இருக்கும். கணக்கு, கிளவுட், விளம்பரம் இல்லை. இடப் பகிர்வு விருப்பத்திற்குரியது.',
+  privacy:'பயணத் தரவு கைப்பேசியில் சேமிக்கப்படும்; செயலி அதை இணையத்தில் பதிவேற்றாது. கணக்கு, விளம்பரம் இல்லை. இடப் பகிர்வு விருப்பத்திற்குரியது.',
   start:'பயணத்தைத் தொடங்கு', stop:'நிறுத்தி சேமி', demo:'மாதிரி பயணம்', history:'பயண வரலாறு', empty:'சேமித்த பயணம் இல்லை.',
   recording:'பயணம் பதிவு செய்யப்படுகிறது', starting:'அனுமதிகளுக்காக காத்திருக்கிறது…', saving:'சேமிக்கிறது…', status:'சந்தேக அதிர்வுகள்',
   distance:'தூரம்', score:'நகைச்சுவைத் தொகை', warning:'பதிவான அதிர்வுகள் உறுதியான குழிகள் அல்ல. இது அரசு ரசீதோ இழப்பீட்டு கோரிக்கையோ அல்ல.',
