@@ -1,5 +1,7 @@
 # V0.4 proposal: consented multi-tester evaluation (not activated)
 
+**Owner decision, 2026-12-24:** automatic collection is not needed for now. Ship the local-first Android beta with network telemetry disabled; retain only an offline manual-import dashboard preview and this design specification; network telemetry code excluded. No Supabase account creation, paid service, real uploads or public sharing.
+
 Goal: collect useful evidence automatically after opt-in, so testers don't have to manually share every ride. This is not permission for silent collection or deployment. V0.3 remains local-first.
 
 ## Data design
