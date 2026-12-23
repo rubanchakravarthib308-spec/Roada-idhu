@@ -24,7 +24,7 @@ export function compatibleFuels(c:VehicleClass): Fuel[]{
  if(c==='lgv'||c==='mgv'||c==='hgv'||c==='bus')return ['diesel','ev','cng','lpg','other'];
  return [...fuels];
 }
-export function newProfile(id:string):VehicleProfile{return {id,nickname:'',vehicleClass:'car',fuel:'petrol',mount:'loose-unknown',mountPosition:'',model:''}}
+export function newProfile(id:string):VehicleProfile{return {id,nickname:'',vehicleClass:'other',fuel:'other',mount:'loose-unknown',mountPosition:'',model:''}}
 export function validBaseline(b?:MaintenanceBaseline):b is MaintenanceBaseline{
  return !!b&&Number.isFinite(b.expense)&&b.expense>=0&&b.expense<=10000000&&Number.isFinite(b.distanceKm)&&b.distanceKm>0&&b.distanceKm<=1000000&&typeof b.period==='string'&&b.period.trim().length>0&&b.period.length<=100;
 }
