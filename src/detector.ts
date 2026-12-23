@@ -1,4 +1,7 @@
 import type { Cause, MotionWindow } from './evidence';
+import { priceFor, weightedValue, weight, money } from './vehicle.ts';
+import type { TariffSnapshot, VehicleProfile, RideStop } from './vehicle';
+import { groupImpacts } from './rideInsights.ts';
 // Adapted in concept from Dear Gormint (MIT), copyright 2026 Pankaj Tanwar.
 // See LICENSE and NOTICE.md. This is a heuristic, not a pothole classifier.
 export type Vec = { x: number; y: number; z: number };
@@ -9,8 +12,8 @@ export type Impact = {
   t: number; severity: Severity; score: number; acceleration: number; jerk: number;
   latitude: number; longitude: number; accuracy: number; confirmed: boolean; speed?: number; gpsAgeMs?:number; cause?: Cause; causeReason?: string; motionWindow?: MotionWindow; userCause?: 'road'|'speed-breaker'|'manoeuvre'|'unknown';
 };
-export type PricingVersion = 'v3';
-export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean; sensitivity?: Sensitivity; route?: Fix[]; routeTruncated?: boolean; setupKey?: string|null; stableMount?: boolean; interrupted?: boolean; interruptionReason?: string; samples?:number; dropped?:number; gpsRejected?:number; pricingVersion?:PricingVersion };
+export type PricingVersion = 'v3'|'v4';
+export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean; sensitivity?: Sensitivity; route?: Fix[]; routeTruncated?: boolean; setupKey?: string|null; stableMount?: boolean; interrupted?: boolean; interruptionReason?: string; samples?:number; dropped?:number; gpsRejected?:number; pricingVersion?:PricingVersion; vehicleProfile?:VehicleProfile; tariff?:TariffSnapshot|null; stops?:RideStop[]; calibration?:{samples:number;peakGyro:number|null;motionRms:number|null;complete:boolean} };
 export const VERSION = 'tn-impact-v0.1';
 export function verticalAcceleration(linear: Vec, total: Vec): number | null {
   const g = { x: total.x - linear.x, y: total.y - linear.y, z: total.z - linear.z };
@@ -72,11 +75,13 @@ export class Detector {
 export function tariffBand(score:number):'minor'|'mid'|'high'|'severe' {
   return score<55?'minor':score<65?'mid':score<78?'high':'severe';
 }
-export function impactPrice(impact:Impact, pricingVersion?:PricingVersion):number {
+export function impactPrice(impact:Impact, pricingVersion?:PricingVersion, tariff?:TariffSnapshot|null):number|null {
+  if(pricingVersion==='v4')return priceFor(impact.score,tariff);
   return pricingVersion==='v3'?({minor:5,mid:10,high:15,severe:25}[tariffBand(impact.score)]):({minor:10,major:50,severe:200}[impact.severity]);
 }
-export function protestTotal(impacts: Impact[], pricingVersion?:PricingVersion): number {
-  return impacts.reduce((total,i)=>total+impactPrice(i,pricingVersion),0);
+export function protestTotal(impacts: Impact[], pricingVersion?:PricingVersion,tariff?:TariffSnapshot|null): number|null {
+  if(pricingVersion==='v4')return weightedValue(groupImpacts(impacts).reduce((total,g)=>total+weight(g.representative.score),0),tariff);
+  return impacts.reduce((total,i)=>total+(impactPrice(i,pricingVersion)??0),0);
 }
 export function demoRide(): Ride {
   const start = Date.now();
@@ -87,14 +92,16 @@ export function demoRide(): Ride {
 }
 export function report(ride: Ride, tamil: boolean, includeLocations: boolean): string {
   const count = ride.impacts.length;
+  const v4=ride.pricingVersion==='v4'; const total=protestTotal(ride.impacts,ride.pricingVersion,ride.tariff);
   const lines = tamil
     ? ['ரோடா இது? — '+(ride.demo?'மாதிரி தரவு':'பயண அறிக்கை'), 'சந்தேகிக்கப்படும் சாலை அதிர்வுகள்: '+count,
-       'தூரம்: '+(ride.distance/1000).toFixed(2)+' கி.மீ.', 'நகைச்சுவைக் கணக்கு: ₹'+protestTotal(ride.impacts,ride.pricingVersion),
+       'தூரம்: '+(ride.distance/1000).toFixed(2)+' கி.மீ.', (v4?'விளக்க மதிப்பு: '+money(total):'நகைச்சுவைக் கணக்கு: ₹'+total),
        'இது அரசு ஆவணம் அல்ல; இழப்பீட்டுக் கோரிக்கையும் அல்ல. குழிகளை நேரில் சரிபார்க்கவும்.']
     : ['ROADA IDHU? — '+(ride.demo?'SYNTHETIC DEMO':'Ride report'), 'Suspected road impacts: '+count,
-       'Distance: '+(ride.distance/1000).toFixed(2)+' km', 'Satirical bill: ₹'+protestTotal(ride.impacts,ride.pricingVersion),
+       'Distance: '+(ride.distance/1000).toFixed(2)+' km', (v4?'Illustrative impact value: '+money(total):'Satirical bill: ₹'+total),
        'Independent prototype. Not a government document or compensation claim. Verify suspected potholes manually.'];
-  lines.push(tamil?('கணக்கு முறை: '+(ride.pricingVersion==='v3'?'v0.3':'v0.1/0.2')):('Tariff: '+(ride.pricingVersion==='v3'?'v0.3 (₹5/10/15/25)':'legacy v0.1/0.2 (₹10/50/200)')));
+  if(v4){lines.push(tamil?'v4 — மதிப்பீடு மட்டும், உண்மை இழப்பு அல்ல':'v4 illustrative scenario only; actual road-related loss not estimable');lines.push('Candidate motion episodes: '+groupImpacts(ride.impacts).length);if(ride.tariff)lines.push('Baseline ₹'+ride.tariff.baseline.toFixed(4)+'/km, '+ride.tariff.source+'; 25% / 5 weighted events/km');else lines.push('Maintenance baseline unavailable');if(ride.vehicleProfile)lines.push('Vehicle class / fuel: '+ride.vehicleProfile.vehicleClass+' / '+ride.vehicleProfile.fuel);if(ride.stops?.length)lines.push('Stops: '+ride.stops.length+' · downtime: '+Math.round(ride.stops.reduce((n,x)=>n+Math.max(0,(x.endedAt??ride.end)-x.startedAt),0)/1000)+'s · user-reported expenses: ₹'+ride.stops.reduce((n,x)=>n+(x.expense??0),0).toFixed(2));}
+  else lines.push(tamil?('கணக்கு முறை: '+(ride.pricingVersion==='v3'?'v0.3':'v0.1/0.2')):('Tariff: '+(ride.pricingVersion==='v3'?'v0.3 (₹5/10/15/25)':'legacy v0.1/0.2 (₹10/50/200)')));
   if(!ride.demo) lines.push(tamil ? ('உணர்திறன்: '+(ride.sensitivity==='sensitive'?'அதிகம் (சோதனை)':'இயல்பு')) : ('Sensitivity: '+(ride.sensitivity==='sensitive'?'Sensitive (experimental)':'Standard')));
   if(!ride.demo) { const road=ride.impacts.filter(i=>i.cause==='road-like').length; const manoeuvre=ride.impacts.filter(i=>i.cause==='manoeuvre-like').length; lines.push(tamil?('சாலை போன்றவை: '+road+', இயக்கம்: '+manoeuvre+', தெரியவில்லை: '+(ride.impacts.length-road-manoeuvre)):('Road-like: '+road+', possible manoeuvre: '+manoeuvre+', unknown: '+(ride.impacts.length-road-manoeuvre))); }
   if(includeLocations && !ride.demo) for(const [idx,i] of ride.impacts.entries()) {
@@ -106,10 +113,10 @@ export function report(ride: Ride, tamil: boolean, includeLocations: boolean): s
 export function diagnosticReport(ride:Ride): string {
  const finite=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)?Number(value.toFixed(3)):undefined;
  const payload={schema:'roada-diagnostic-v1',demo:ride.demo,pricingVersion:ride.pricingVersion??'legacy',sensitivity:ride.sensitivity??'standard',
-   stableMount:ride.stableMount??false,interrupted:ride.interrupted??false,distanceM:Math.round(ride.distance),
+   mount:ride.vehicleProfile?.mount,calibration:ride.calibration,episodeCount:ride.pricingVersion==='v4'?groupImpacts(ride.impacts).length:undefined,stableMount:ride.stableMount??false,interrupted:ride.interrupted??false,distanceM:Math.round(ride.distance),
    sampleCount:ride.samples,droppedSamples:ride.dropped,gpsRejectedCandidateSamples:ride.gpsRejected,
    routePointCount:ride.route?.length??0,impacts:ride.impacts.map((i,n)=>({
-     index:n+1,offsetS:Math.max(0,Math.round((i.t-ride.start)/1000)),severity:ride.pricingVersion==='v3'?tariffBand(i.score):i.severity,score:i.score,price:impactPrice(i,ride.pricingVersion),
+     index:n+1,offsetS:Math.max(0,Math.round((i.t-ride.start)/1000)),severity:ride.pricingVersion==='v3'||ride.pricingVersion==='v4'?tariffBand(i.score):i.severity,score:i.score,price:impactPrice(i,ride.pricingVersion,ride.tariff),
      verticalAcceleration:finite(i.acceleration),jerk:finite(i.jerk),accuracyM:finite(i.accuracy),gpsSpeedKmh:finite(typeof i.speed==='number'?i.speed*3.6:undefined),gpsAgeMs:finite(i.gpsAgeMs),
      autoCause:i.cause??'unknown',observedCause:i.userCause,confirmed:i.confirmed,
      motionWindow:i.motionWindow?{verticalPeak:finite(i.motionWindow.verticalPeak),verticalRms:finite(i.motionWindow.verticalRms),
