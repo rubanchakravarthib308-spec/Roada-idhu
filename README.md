@@ -9,7 +9,7 @@ One React Native + Expo source repo for Android and iOS. No backend, service fee
 - Foreground-only motion + GPS, gravity-axis projection, adaptive threshold/debounce, suspected impact severity. Requires fresh location, accuracy <=25 m, and a known moving speed; otherwise rejects detections. Sample timing is callback-based and not a laboratory instrument.
 - On-device ride history (up to 50 most recent rides), individual deletion, post-ride manual verification toggle, basic text sharing; exact impact coordinates excluded by default and only included after explicit confirmation.
 - Optional on-device GPS trace, evidence-based tentative cause categories and redacted sensor diagnostics; compare completed trips only when movement and setup are comparable. OpenStreetMap marker link only on explicit tap and approval. No automated map-data extraction or street basemap yet. See V03-ACCEPTANCE.md.
-- Satirical bill (₹10 / ₹50 / ₹200 by estimated severity). Not a valuation, legal damages or government invoice.
+- Satirical bill for new v0.3 rides (₹5 / ₹10 / ₹15 / ₹25 by score band); legacy saved rides keep ₹10 / ₹50 / ₹200. Not a valuation, legal damages or government invoice.
 - Optional link to the official Tamil Nadu CM Helpline. No complaint is submitted automatically.
 
 ## Quick start (Windows/macOS/Linux)

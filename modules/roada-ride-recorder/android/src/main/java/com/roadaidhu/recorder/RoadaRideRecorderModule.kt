@@ -1,4 +1,4 @@
-package `in`.roadaidhu.recorder
+package com.roadaidhu.recorder
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context

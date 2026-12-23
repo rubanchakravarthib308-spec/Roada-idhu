@@ -58,3 +58,19 @@ test('diagnostic export omits exact trip coordinates, route and vehicle label',a
  const text=diagnosticReport(ride);assert.doesNotMatch(text,/latitude|longitude|12\.92|secret-vehicle|setupKey/);
  assert.match(text,/observedCause/);assert.equal(JSON.parse(text).routePointCount,1);
 });
+test('new four price bands have explicit boundaries; existing saved totals unchanged',async()=>{
+ const {impactPrice,tariffBand}=await import('../src/detector.ts');
+ const item=demoRide().impacts[0];
+ for(const [score,band,price] of [[0,'minor',5],[54,'minor',5],[55,'mid',10],[64,'mid',10],[65,'high',15],[77,'high',15],[78,'severe',25],[100,'severe',25]]){
+   assert.equal(tariffBand(score),band);assert.equal(impactPrice({...item,score},'v3'),price);
+ }
+ assert.equal(protestTotal(demoRide().impacts),260);assert.equal(protestTotal(demoRide().impacts,'v3'),45);
+});
+test('GPS speed and age are recorded on new events and redacted diagnostics include km/h',async()=>{
+ const {diagnosticReport}=await import('../src/detector.ts');
+ const d=new Detector();prime(d);
+ const event=d.process(4000,40,fix(3900,8));assert.ok(event);assert.equal(event.speed,8);assert.equal(event.gpsAgeMs,100);
+ const ride={...demoRide(),demo:false,impacts:[event]};
+ assert.equal(JSON.parse(diagnosticReport(ride)).impacts[0].gpsSpeedKmh,28.8);
+ assert.match(report(ride,false,true),/28\.8 km\/h GPS/);
+});

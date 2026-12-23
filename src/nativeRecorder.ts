@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import type { Sensitivity } from './detector';
-export type NativeStatus={recording:boolean;starting:boolean;rideId?:string;distance?:number;count?:number;total?:number;samples?:number;gps?:boolean;routePoints?:number;dropped?:number;gpsRejected?:number;error?:string};
+export type NativeStatus={recording:boolean;starting:boolean;rideId?:string;distance?:number;count?:number;total?:number;samples?:number;gps?:boolean;speedKmh?:number|null;routePoints?:number;dropped?:number;gpsRejected?:number;error?:string};
 interface NativeRecorder {
  startRide(id:string,sensitivity:Sensitivity,recordRoute:boolean,stableMount:boolean,setupKey:string|null):Promise<void>;
  getStatus():Promise<string>;

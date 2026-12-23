@@ -1,1 +1,1 @@
-{"platforms":["android"],"android":{"modules":["in.roadaidhu.recorder.RoadaRideRecorderModule"]}}
+{"platforms":["android"],"android":{"modules":["com.roadaidhu.recorder.RoadaRideRecorderModule"]}}

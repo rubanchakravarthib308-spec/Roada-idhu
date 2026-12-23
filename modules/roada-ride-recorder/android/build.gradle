@@ -2,10 +2,10 @@ plugins {
     id 'com.android.library'
     id 'expo-module-gradle-plugin'
 }
-group = 'in.roadaidhu.recorder'
+group = 'com.roadaidhu.recorder'
 version = '0.3.0'
 android {
-    namespace 'in.roadaidhu.recorder'
+    namespace 'com.roadaidhu.recorder'
     defaultConfig {
         versionCode 1
         versionName '0.3.0'

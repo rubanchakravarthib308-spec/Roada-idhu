@@ -1,4 +1,4 @@
-package `in`.roadaidhu.recorder
+package com.roadaidhu.recorder
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -80,7 +80,7 @@ class RideRecorderService : Service(), SensorEventListener, LocationListener {
       val a=sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?:error("Linear acceleration sensor unavailable")
       check(locations.isProviderEnabled(LocationManager.GPS_PROVIDER)){"Turn GPS on to record"}
       startedMs=System.currentTimeMillis();startedMono=SystemClock.elapsedRealtimeNanos()
-      row=JSONObject().put("id",id).put("start",startedMs).put("end",startedMs).put("distance",0).put("impacts",impacts).put("demo",false).put("state","active").put("sensitivity",sensitivity).put("stableMount",stableMount).put("setupKey",setupKey?:JSONObject.NULL).put("recordRoute",saveRoute)
+      row=JSONObject().put("id",id).put("start",startedMs).put("end",startedMs).put("distance",0).put("impacts",impacts).put("demo",false).put("pricingVersion","v3").put("state","active").put("sensitivity",sensitivity).put("stableMount",stableMount).put("setupKey",setupKey?:JSONObject.NULL).put("recordRoute",saveRoute)
       if(saveRoute)row!!.put("route",route)
       RideStore.write(this,row!!)
       wake=(getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"RoadaIdhu:UserRide").apply{setReferenceCounted(false);acquire(MAX_RIDE+30_000L)}
@@ -133,7 +133,7 @@ class RideRecorderService : Service(), SensorEventListener, LocationListener {
       if(!movingFix(l,t)){gpsRejected++}else if(l!=null){
         lastImpactMono=t;val score=min(100,(25*av/at+20*j/jt).roundToInt());val severity=if(score<55)"minor" else if(score<78)"major" else "severe"
         val dominance=if(mag>0.01)(abs(vert)/mag).coerceIn(0.0,1.0) else 0.0
-        val impact=JSONObject().put("t",epoch(t)).put("severity",severity).put("score",score).put("acceleration",filtered).put("jerk",jerk).put("latitude",l.latitude).put("longitude",l.longitude).put("accuracy",l.accuracy.toDouble()).put("confirmed",false).put("horizontalAcceleration",horizontal).put("verticalDominance",dominance).put("speed",l.speed.toDouble()).put("cause","unknown")
+        val impact=JSONObject().put("t",epoch(t)).put("severity",severity).put("score",score).put("acceleration",filtered).put("jerk",jerk).put("latitude",l.latitude).put("longitude",l.longitude).put("accuracy",l.accuracy.toDouble()).put("confirmed",false).put("horizontalAcceleration",horizontal).put("verticalDominance",dominance).put("speed",l.speed.toDouble()).put("gpsAgeMs",(t-l.elapsedRealtimeNanos)/1_000_000L).put("cause","unknown")
         if(gyro!=null)impact.put("rotationRate",gyro)
         val n=window.size
         if(n>=5){
@@ -149,13 +149,17 @@ class RideRecorderService : Service(), SensorEventListener, LocationListener {
           }
           impact.put("motionWindow",evidence)
         }
-        impacts.put(impact);count++;total+=if(severity=="minor")10 else if(severity=="major")50 else 200
+        impacts.put(impact);count++;total+=if(score<55)5 else if(score<65)10 else if(score<78)15 else 25
         checkpoint();publish();if(impacts.length()>=MAX_IMPACTS){finish("Impact storage safety limit reached");return}
       }
     }
     if(t-lastDisplay>=250_000_000L){lastDisplay=t;publish()}
   }catch(e:Exception){finish(e.message?:"Sensor error")}}
-  private fun publish(){RideStore.status=JSONObject().put("recording",active).put("starting",false).put("rideId",id).put("distance",distance).put("count",count).put("total",total).put("samples",samples).put("dropped",dropped).put("gpsRejected",gpsRejected).put("gps",movingFix(lastLocation,SystemClock.elapsedRealtimeNanos())).put("routePoints",route.length()).toString()}
+  private fun gpsSpeedKmh():Double?{
+    val l=lastLocation?:return null;val t=SystemClock.elapsedRealtimeNanos()
+    return if(l.hasAccuracy()&&l.accuracy.isFinite()&&l.accuracy>0&&l.accuracy<=25&&l.hasSpeed()&&l.speed.isFinite()&&l.speed>=0&&t>=l.elapsedRealtimeNanos&&t-l.elapsedRealtimeNanos<=5_000_000_000L)l.speed.toDouble()*3.6 else null
+  }
+  private fun publish(){RideStore.status=JSONObject().put("recording",active).put("starting",false).put("rideId",id).put("distance",distance).put("count",count).put("total",total).put("samples",samples).put("dropped",dropped).put("gpsRejected",gpsRejected).put("gps",movingFix(lastLocation,SystemClock.elapsedRealtimeNanos())).put("routePoints",route.length()).put("speedKmh",gpsSpeedKmh()?:JSONObject.NULL).toString()}
   private fun checkpoint(){val r=row?:return;val now=SystemClock.elapsedRealtimeNanos();r.put("end",epoch(now)).put("distance",distance).put("routeTruncated",routeTruncated).put("samples",samples).put("dropped",dropped).put("gpsRejected",gpsRejected);RideStore.write(this,r)}
   private fun cleanup(){worker.removeCallbacks(tick);runCatching{sensors.unregisterListener(this)};runCatching{locations.removeUpdates(this)};runCatching{wake?.let{if(it.isHeld)it.release()}};wake=null}
   @Suppress("DEPRECATION") private fun finish(reason:String?){

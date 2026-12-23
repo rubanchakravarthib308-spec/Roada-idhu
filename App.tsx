@@ -5,7 +5,7 @@ import * as Location from 'expo-location';
 import { DeviceMotion } from 'expo-sensors';
 import { StatusBar } from 'expo-status-bar';
 import { useKeepAwake } from 'expo-keep-awake';
-import { Detector, demoRide, diagnosticReport, distanceMeters, protestTotal, report, validFix, verticalAcceleration } from './src/detector';
+import { Detector, demoRide, diagnosticReport, distanceMeters, impactPrice, protestTotal, report, tariffBand, validFix, verticalAcceleration } from './src/detector';
 import type { Fix, Impact, Ride, Sensitivity } from './src/detector';
 import { nativeRecorder, type NativeStatus } from './src/nativeRecorder';
 import { classifyImpact, compareRoutes, type CompareRide } from './src/evidence';
@@ -48,7 +48,7 @@ const ta: typeof en = {
   noGps:'சரியான GPS மற்றும் இயக்கத்திற்காக காத்திருக்கிறது', ready:'GPS தயார்', live:'நேரடி • சோதனை', review:'வாகனத்தை நிறுத்திய பின் ஒவ்வொரு அதிர்வையும் சரிபார்க்கவும்.',
   yes:'பயணத்தை நீக்கு', cancel:'ரத்து', confirmDelete:'இந்தப் பயணம் கைப்பேசியிலிருந்து நீக்கப்படும்.', gpsWarning:'சரியான இடங்களைப் பகிரவா? பெறுநருக்கு உங்கள் பயண இடம் தெரியலாம்.', proceed:'பகிர்',
 };
-const labels = { minor:['Minor','சிறிய'],major:['Major','பெரிய'],severe:['Severe','கடுமையான'] };
+const labels = { minor:['Minor','சிறிய'],major:['Major','பெரிய'],mid:['Mid','நடுத்தரம்'],high:['High','அதிகம்'],severe:['Severe','கடுமையான'] };
 const readFix = (f: Location.LocationObject): Fix => ({t:f.timestamp,latitude:f.coords.latitude,longitude:f.coords.longitude,
   accuracy:f.coords.accuracy ?? Infinity,speed:f.coords.speed == null || f.coords.speed < 0 ? null : f.coords.speed});
 
@@ -77,7 +77,7 @@ export default function App() {
   const historyRef = useRef<Ride[]>([]);
   const [loaded,setLoaded] = useState(false);
   const [current,setCurrent] = useState<Ride|null>(null);
-  const [metrics,setMetrics] = useState({distance:0,count:0,total:0,gps:false,samples:0,routePoints:0});
+  const [metrics,setMetrics] = useState({distance:0,count:0,total:0,gps:false,samples:0,routePoints:0,speedKmh:null as number|null});
   const session = useRef<Session|null>(null);
   const mounted = useRef(true);
   const persist = async (next: Ride[]) => {
@@ -101,7 +101,7 @@ export default function App() {
     const x=session.current;
     if(!x || phaseRef.current!=='recording')return;
     changePhase('saving');session.current=null;x.subscriptions.forEach(sub=>sub.remove());
-    const ride:Ride={id:x.id,start:x.start,end:Date.now(),distance:x.distance,impacts:[...x.impacts],demo:false,sensitivity:x.sensitivity,route:x.route,routeTruncated:x.routeTruncated,setupKey:x.setupKey,stableMount:x.stableMount};
+    const ride:Ride={id:x.id,start:x.start,end:Date.now(),distance:x.distance,impacts:[...x.impacts],demo:false,sensitivity:x.sensitivity,pricingVersion:'v3',route:x.route,routeTruncated:x.routeTruncated,setupKey:x.setupKey,stableMount:x.stableMount};
     if(mounted.current)setCurrent(ride);setTab('history');
     try{await persist([ride,...historyRef.current].slice(0,50));}
     catch{Alert.alert('Storage',t.storageError);}
@@ -117,7 +117,7 @@ export default function App() {
       if(status.recording||status.starting){
         setNativeMode(true);setNativePending(true);
         if(phaseRef.current!=='saving')changePhase(status.recording?'recording':'starting');
-        setMetrics({distance:status.distance??0,count:status.count??0,total:status.total??0,gps:status.gps??false,samples:status.samples??0,routePoints:status.routePoints??0});
+        setMetrics({distance:status.distance??0,count:status.count??0,total:status.total??0,gps:status.gps??false,samples:status.samples??0,routePoints:status.routePoints??0,speedKmh:typeof status.speedKmh==='number'&&Number.isFinite(status.speedKmh)&&status.speedKmh>=0?status.speedKmh:null});
         return;
       }
       const raw=await nativeRecorder.readCompletedRide();
@@ -202,10 +202,10 @@ export default function App() {
         const event=active.detector.process(now,vertical,active.location);
         if(event)active.impacts.push({...event,cause:'unknown'});
         if(event || now-active.lastDisplay>=250){active.lastDisplay=now;
-          setMetrics({distance:active.distance,count:active.impacts.length,total:protestTotal(active.impacts),
-            gps:validFix(active.location,now)&&(active.location.speed??0)>=1.5,samples:active.sampleCount,routePoints:active.route?.length??0});}
+          setMetrics({distance:active.distance,count:active.impacts.length,total:protestTotal(active.impacts,'v3'),
+            gps:validFix(active.location,now)&&(active.location.speed??0)>=1.5,samples:active.sampleCount,routePoints:active.route?.length??0,speedKmh:validFix(active.location,now)&&typeof active.location.speed==='number'&&active.location.speed>=0?active.location.speed*3.6:null});}
       });
-      active.subscriptions.push(motionSub);setMetrics({distance:0,count:0,total:0,gps:false,samples:0,routePoints:0});changePhase('recording');
+      active.subscriptions.push(motionSub);setMetrics({distance:0,count:0,total:0,gps:false,samples:0,routePoints:0,speedKmh:null as number|null});changePhase('recording');
     }catch(error){x?.subscriptions.forEach(sub=>sub.remove());session.current=null;changePhase('idle');
       setNativePending(false);Alert.alert(t.fail,error instanceof Error?error.message:t.fail);}
     finally{nativeTransition.current=false;}
@@ -235,7 +235,7 @@ export default function App() {
   const toCompare=(r:Ride):CompareRide=>({id:r.id,demo:r.demo,distanceM:r.distance,setupKey:r.setupKey,track:r.routeTruncated?undefined:r.route,impacts:r.impacts,interrupted:r.interrupted});
   const comparable=React.useMemo(()=>{if(!current?.route||current.demo||current.interrupted||current.routeTruncated||!current.setupKey)return null;
     for(const prior of rides.filter(r=>r.id!==current.id&&r.end<current.start&&r.setupKey===current.setupKey).slice(0,12)){const result=compareRoutes(toCompare(prior),toCompare(current));if(result.comparable)return {prior,result};}return null;},[current,rides]);
-  const value=(ride:Ride)=>'₹'+protestTotal(ride.impacts);
+  const value=(ride:Ride)=>'₹'+protestTotal(ride.impacts,ride.pricingVersion);
   const lang=tamil?1:0;
   return <SafeAreaView style={s.safe}>
     <StatusBar style="dark"/>
@@ -245,7 +245,7 @@ export default function App() {
       <Pressable accessibilityRole="button" onPress={()=>setTamil(!tamil)} style={s.lang}><Text style={s.strong}>{t.language}</Text></Pressable></View>
       {phase==='idle'&&<View style={s.segment}><Pressable onPress={()=>{setTab('ride');setCurrent(null)}} style={[s.seg,tab==='ride'&&s.segActive]}><Text style={s.strong}>{tamil?'பயணம்':'Ride'}</Text></Pressable><Pressable onPress={()=>{setTab('history');setCurrent(null)}} style={[s.seg,tab==='history'&&s.segActive]}><Text style={s.strong}>{t.history}</Text></Pressable></View>}
       {phase!=='idle'?<View style={s.hero}><Text style={s.kicker}>{t.live}</Text>
-        <Text style={s.head}>{phase==='starting'?t.starting:phase==='saving'?t.saving:t.recording}</Text>
+        <View style={s.liveHeader}><Text style={[s.head,s.flex]}>{phase==='starting'?t.starting:phase==='saving'?t.saving:t.recording}</Text><View accessibilityLabel={metrics.speedKmh===null?'GPS speed unavailable':Math.round(metrics.speedKmh)+' kilometres per hour'} style={s.speedCircle}><Text style={s.speedValue}>{metrics.speedKmh===null?'—':Math.round(metrics.speedKmh)}</Text><Text style={s.speedUnit}>km/h</Text></View></View>
         <Text style={s.big}>{metrics.count}</Text><Text style={s.onDark}>{t.status}</Text>
         <Text style={s.onDark}>{(metrics.distance/1000).toFixed(2)} km · ₹{metrics.total}</Text>
         <Text style={s.subDark}>{metrics.gps?t.ready:t.noGps} · {metrics.samples} samples</Text>
@@ -257,7 +257,7 @@ export default function App() {
         {current.demo&&<Text style={s.badge}>{t.sample}</Text>}
         <Text style={s.heading}>{new Date(current.start).toLocaleDateString(tamil?'ta-IN':'en-IN')}</Text>
         <Text style={s.amount}>{value(current)}</Text><Text style={s.sub}>{t.score} · {current.impacts.length} {t.status}</Text>
-        <Text style={s.small}>{t.warning}</Text><Text style={s.small}>{t.review}</Text>
+        <Text style={s.small}>{t.warning}</Text><Text style={s.small}>{current.pricingVersion==='v3'?'v0.3: ₹5 / ₹10 / ₹15 / ₹25':'v0.1/0.2: ₹10 / ₹50 / ₹200'}</Text><Text style={s.small}>{t.review}</Text>
         {!current.demo&&<Text style={s.small}>{current.sensitivity==='sensitive'?t.sensitive:t.standard}</Text>}
         <Button label={t.share} onPress={()=>void share(current,false)}/>
         {!current.demo&&<Button label={tamil?'உணரித் தரவுச் சுருக்கம்':'Share sensor diagnostics (no GPS)'} secondary onPress={()=>void Share.share({message:diagnosticReport(current)}).catch(()=>Alert.alert(t.fail))}/>}
@@ -272,8 +272,9 @@ export default function App() {
         <Text style={s.heading}>{t.location}</Text>
         <Text style={s.small}>{tamil?'கைப்பேசி தரவால் வாகனக் கோளாறை உறுதி செய்ய முடியாது.':'No vehicle-fault diagnosis. Repeated vibrations on different roads may warrant checking the mount, tyres or suspension.'}</Text>
         {current.impacts.map((i,index)=><View key={index} style={s.impact}>
-          <Text style={s.strong}>{index+1}. {labels[i.severity][lang]} · {i.score}/100</Text>
+          <Text style={s.strong}>{index+1}. {labels[current.pricingVersion==='v3'?tariffBand(i.score):i.severity][lang]} · {i.score}/100 · ₹{impactPrice(i,current.pricingVersion)}</Text>
           <Text style={s.strong}>{causeLabel(i)}</Text>
+          <Text style={s.small}>{tamil?'GPS வேகம்':'GPS speed'}: {typeof i.speed==='number'&&Number.isFinite(i.speed)?(i.speed*3.6).toFixed(1)+' km/h':(tamil?'பதிவு இல்லை':'not recorded')}{typeof i.gpsAgeMs==='number'?' · '+(i.gpsAgeMs/1000).toFixed(1)+' s old':''}</Text>
           <Text style={s.small}>{i.latitude.toFixed(5)}, {i.longitude.toFixed(5)} · ±{Math.round(i.accuracy)} m</Text>
           {i.userCause&&<Text style={s.small}>{tamil?'உங்கள் பார்வை':'Your observation'}: {i.userCause}</Text>}
           {!current.demo&&<><Text style={s.small}>{tamil?'உங்கள் பார்வை (நிறுத்திய பின்)':'Your observed cause (after parking)'}</Text><View style={s.row}>{observedChoices.map(([k,label])=><Pressable key={k} onPress={()=>markCause(index,k)} style={[s.chip,i.userCause===k&&s.chipSelected]}><Text style={[s.strong,i.userCause===k&&{color:'white'}]}>{label}</Text></Pressable>)}</View></>}
@@ -290,7 +291,7 @@ export default function App() {
         {stableMount&&<><TextInput accessibilityLabel="Vehicle and mount label" placeholder={tamil?'வாகனம் / பொருத்தும் இடம்':'Vehicle + mount nickname (e.g., car dash)'} value={setup} maxLength={80} onChangeText={setSetup} style={s.input}/><Text style={s.small}>{tamil?'அதே வாகனத்தில் அதே அமைப்புப் பெயர்.':'Use the same label only for the same vehicle and mount. No registration number needed.'}</Text></>}
         <Text style={s.small}>{nativeRecorder?(tamil?'Android பின்னணி பதிவு அறிவிப்புடன்.':'Android notification allows background recording; up to 4 hours.'):(tamil?'iOS / முன்னணி பதிவு மட்டும்.':'Foreground-only on this device.')}</Text>
         <Button disabled={!loaded||nativePending} label={t.start} onPress={()=>void start()}/>
-        <Button label={t.demo} secondary onPress={()=>setCurrent(demoRide())}/></View>}
+        <Button label={t.demo} secondary onPress={()=>setCurrent({...demoRide(),pricingVersion:'v3'})}/></View>}
       {tab==='history'&&<View style={s.card}><Text style={s.heading}>{t.history}</Text>
         {rides.length===0&&<Text style={s.small}>{t.empty}</Text>}
         {rides.map(r=><View key={r.id} style={s.impact}><Text style={s.strong}>{new Date(r.start).toLocaleString(tamil?'ta-IN':'en-IN')}</Text>
@@ -313,6 +314,7 @@ const s=StyleSheet.create({
  secondary:{backgroundColor:colors.muted},buttonText:{fontSize:15,fontWeight:'700',color:'#FFFFFF',textAlign:'center'},card:{backgroundColor:colors.card,padding:20,borderRadius:18,gap:12},
  heading:{color:colors.ink,fontSize:20,fontWeight:'800'},strong:{color:colors.ink,fontWeight:'700',fontSize:14},small:{color:colors.soft,fontSize:14,lineHeight:23},
  badge:{alignSelf:'flex-start',padding:8,backgroundColor:colors.accent,color:'#FFFFFF',fontWeight:'800'},amount:{fontSize:44,fontWeight:'900',color:colors.ink},
+ liveHeader:{flexDirection:'row',alignItems:'center',gap:8},speedCircle:{width:76,height:76,borderRadius:38,borderWidth:3,borderColor:colors.accent,backgroundColor:'#F2F8FF',alignItems:'center',justifyContent:'center'},speedValue:{fontSize:26,fontWeight:'800',color:colors.ink},speedUnit:{fontSize:11,color:colors.soft,fontWeight:'600'},
  chip:{backgroundColor:colors.bg,paddingVertical:9,paddingHorizontal:10,borderRadius:12},chipSelected:{backgroundColor:colors.accent},segment:{flexDirection:'row',backgroundColor:colors.muted,borderRadius:12,padding:4},seg:{flex:1,padding:10,alignItems:'center'},segActive:{backgroundColor:'white',borderRadius:9,elevation:2},
  toggle:{flexDirection:'row',alignItems:'center',gap:12,paddingVertical:8,borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.muted},flex:{flex:1},input:{backgroundColor:colors.bg,color:colors.ink,padding:12,borderRadius:12,fontSize:15},statRow:{flexDirection:'row',gap:6},stat:{flex:1,backgroundColor:colors.bg,borderRadius:12,padding:10},statValue:{fontSize:22,fontWeight:'800',color:colors.accent},
  impact:{borderTopColor:colors.muted,borderTopWidth:1,paddingVertical:12,gap:9},row:{flexDirection:'row',gap:10,flexWrap:'wrap'},

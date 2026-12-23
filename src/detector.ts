@@ -7,9 +7,10 @@ export type Sensitivity = 'standard' | 'sensitive';
 export type Severity = 'minor' | 'major' | 'severe';
 export type Impact = {
   t: number; severity: Severity; score: number; acceleration: number; jerk: number;
-  latitude: number; longitude: number; accuracy: number; confirmed: boolean; cause?: Cause; causeReason?: string; motionWindow?: MotionWindow; userCause?: 'road'|'speed-breaker'|'manoeuvre'|'unknown';
+  latitude: number; longitude: number; accuracy: number; confirmed: boolean; speed?: number; gpsAgeMs?:number; cause?: Cause; causeReason?: string; motionWindow?: MotionWindow; userCause?: 'road'|'speed-breaker'|'manoeuvre'|'unknown';
 };
-export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean; sensitivity?: Sensitivity; route?: Fix[]; routeTruncated?: boolean; setupKey?: string|null; stableMount?: boolean; interrupted?: boolean; interruptionReason?: string; samples?:number; dropped?:number; gpsRejected?:number };
+export type PricingVersion = 'v3';
+export type Ride = { id: string; start: number; end: number; distance: number; impacts: Impact[]; demo: boolean; sensitivity?: Sensitivity; route?: Fix[]; routeTruncated?: boolean; setupKey?: string|null; stableMount?: boolean; interrupted?: boolean; interruptionReason?: string; samples?:number; dropped?:number; gpsRejected?:number; pricingVersion?:PricingVersion };
 export const VERSION = 'tn-impact-v0.1';
 export function verticalAcceleration(linear: Vec, total: Vec): number | null {
   const g = { x: total.x - linear.x, y: total.y - linear.y, z: total.z - linear.z };
@@ -65,11 +66,17 @@ export class Detector {
     this.lastImpact = t;
     const score = Math.min(100, Math.round(25*a/aThreshold + 20*j/jThreshold));
     return {t,severity:score<55?'minor':score<78?'major':'severe',score,acceleration:this.filtered,jerk,
-      latitude:location.latitude,longitude:location.longitude,accuracy:location.accuracy,confirmed:false};
+      latitude:location.latitude,longitude:location.longitude,accuracy:location.accuracy,confirmed:false,speed:location.speed??undefined,gpsAgeMs:t-location.t};
   }
 }
-export function protestTotal(impacts: Impact[]): number {
-  return impacts.reduce((total,i)=>total+({minor:10,major:50,severe:200}[i.severity]),0);
+export function tariffBand(score:number):'minor'|'mid'|'high'|'severe' {
+  return score<55?'minor':score<65?'mid':score<78?'high':'severe';
+}
+export function impactPrice(impact:Impact, pricingVersion?:PricingVersion):number {
+  return pricingVersion==='v3'?({minor:5,mid:10,high:15,severe:25}[tariffBand(impact.score)]):({minor:10,major:50,severe:200}[impact.severity]);
+}
+export function protestTotal(impacts: Impact[], pricingVersion?:PricingVersion): number {
+  return impacts.reduce((total,i)=>total+impactPrice(i,pricingVersion),0);
 }
 export function demoRide(): Ride {
   const start = Date.now();
@@ -82,27 +89,28 @@ export function report(ride: Ride, tamil: boolean, includeLocations: boolean): s
   const count = ride.impacts.length;
   const lines = tamil
     ? ['ரோடா இது? — '+(ride.demo?'மாதிரி தரவு':'பயண அறிக்கை'), 'சந்தேகிக்கப்படும் சாலை அதிர்வுகள்: '+count,
-       'தூரம்: '+(ride.distance/1000).toFixed(2)+' கி.மீ.', 'நகைச்சுவைக் கணக்கு: ₹'+protestTotal(ride.impacts),
+       'தூரம்: '+(ride.distance/1000).toFixed(2)+' கி.மீ.', 'நகைச்சுவைக் கணக்கு: ₹'+protestTotal(ride.impacts,ride.pricingVersion),
        'இது அரசு ஆவணம் அல்ல; இழப்பீட்டுக் கோரிக்கையும் அல்ல. குழிகளை நேரில் சரிபார்க்கவும்.']
     : ['ROADA IDHU? — '+(ride.demo?'SYNTHETIC DEMO':'Ride report'), 'Suspected road impacts: '+count,
-       'Distance: '+(ride.distance/1000).toFixed(2)+' km', 'Satirical bill: ₹'+protestTotal(ride.impacts),
+       'Distance: '+(ride.distance/1000).toFixed(2)+' km', 'Satirical bill: ₹'+protestTotal(ride.impacts,ride.pricingVersion),
        'Independent prototype. Not a government document or compensation claim. Verify suspected potholes manually.'];
+  lines.push(tamil?('கணக்கு முறை: '+(ride.pricingVersion==='v3'?'v0.3':'v0.1/0.2')):('Tariff: '+(ride.pricingVersion==='v3'?'v0.3 (₹5/10/15/25)':'legacy v0.1/0.2 (₹10/50/200)')));
   if(!ride.demo) lines.push(tamil ? ('உணர்திறன்: '+(ride.sensitivity==='sensitive'?'அதிகம் (சோதனை)':'இயல்பு')) : ('Sensitivity: '+(ride.sensitivity==='sensitive'?'Sensitive (experimental)':'Standard')));
   if(!ride.demo) { const road=ride.impacts.filter(i=>i.cause==='road-like').length; const manoeuvre=ride.impacts.filter(i=>i.cause==='manoeuvre-like').length; lines.push(tamil?('சாலை போன்றவை: '+road+', இயக்கம்: '+manoeuvre+', தெரியவில்லை: '+(ride.impacts.length-road-manoeuvre)):('Road-like: '+road+', possible manoeuvre: '+manoeuvre+', unknown: '+(ride.impacts.length-road-manoeuvre))); }
   if(includeLocations && !ride.demo) for(const [idx,i] of ride.impacts.entries()) {
-    lines.push((idx+1)+'. '+i.latitude.toFixed(5)+', '+i.longitude.toFixed(5)+' (±'+Math.round(i.accuracy)+'m; '+(i.confirmed?'user-confirmed':'unverified')+')');
+    lines.push((idx+1)+'. '+i.latitude.toFixed(5)+', '+i.longitude.toFixed(5)+' (±'+Math.round(i.accuracy)+'m; '+(i.confirmed?'user-confirmed':'unverified')+')'+(typeof i.speed==='number'&&Number.isFinite(i.speed)?' · '+(i.speed*3.6).toFixed(1)+' km/h GPS':''));
   }
   return lines.join('\n');
 }
 /** Redacted diagnostics: no exact GPS, route, vehicle label, or timestamp. */
 export function diagnosticReport(ride:Ride): string {
  const finite=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)?Number(value.toFixed(3)):undefined;
- const payload={schema:'roada-diagnostic-v1',demo:ride.demo,sensitivity:ride.sensitivity??'standard',
+ const payload={schema:'roada-diagnostic-v1',demo:ride.demo,pricingVersion:ride.pricingVersion??'legacy',sensitivity:ride.sensitivity??'standard',
    stableMount:ride.stableMount??false,interrupted:ride.interrupted??false,distanceM:Math.round(ride.distance),
    sampleCount:ride.samples,droppedSamples:ride.dropped,gpsRejectedCandidateSamples:ride.gpsRejected,
    routePointCount:ride.route?.length??0,impacts:ride.impacts.map((i,n)=>({
-     index:n+1,offsetS:Math.max(0,Math.round((i.t-ride.start)/1000)),severity:i.severity,score:i.score,
-     verticalAcceleration:finite(i.acceleration),jerk:finite(i.jerk),accuracyM:finite(i.accuracy),
+     index:n+1,offsetS:Math.max(0,Math.round((i.t-ride.start)/1000)),severity:ride.pricingVersion==='v3'?tariffBand(i.score):i.severity,score:i.score,price:impactPrice(i,ride.pricingVersion),
+     verticalAcceleration:finite(i.acceleration),jerk:finite(i.jerk),accuracyM:finite(i.accuracy),gpsSpeedKmh:finite(typeof i.speed==='number'?i.speed*3.6:undefined),gpsAgeMs:finite(i.gpsAgeMs),
      autoCause:i.cause??'unknown',observedCause:i.userCause,confirmed:i.confirmed,
      motionWindow:i.motionWindow?{verticalPeak:finite(i.motionWindow.verticalPeak),verticalRms:finite(i.motionWindow.verticalRms),
        horizontalRms:finite(i.motionWindow.horizontalRms),pulseMs:finite(i.motionWindow.pulseMs),windowMs:finite(i.motionWindow.windowMs),samples:i.motionWindow.samples,
