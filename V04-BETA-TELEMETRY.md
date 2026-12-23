@@ -1,0 +1,17 @@
+# V0.4 proposal: consented multi-tester evaluation (not activated)
+
+Goal: collect useful evidence automatically after opt-in, so testers don't have to manually share every ride. This is not permission for silent collection or deployment. V0.3 remains local-first.
+
+## Data design
+- Participation: explicit separate consent screen explaining purpose, owner access, local/remote storage, withdrawal and deletion. Off by default; can test without joining. Use opaque tester IDs or single-use invitation tokens; GPS is sensitive and pseudonymization is not anonymization.
+- After completing a user-started ride, produce a small versioned report: trip UUID, app/schema version, sensitivity, vehicle class and mount status, distance, candidate impact event IDs, GPS accuracy, coarse time bucket, measured motion/gyro/speed-change features, automatic tentative label, optional human-observed label. For road mapping, explicit consent to share individual GPS impact points; remove sensitive start/end vicinity, round location consistent with measurement accuracy where practical. Full route upload is a separate opt-in; default route stays on-device. Never collect background data outside an active ride.
+- Save first on device. Offline upload queue keyed by stable ID; bounded retry with backoff, HTTPS, server validates ranges/schema and size, de-duplicates with unique tester+trip+event, no repeated prompt. Stop queue and delete pending items if consent revoked; disclose and implement remote deletion and expiry.
+- Never include names, contacts, account names, vehicle registration, home/work labels or full raw continuous sensor data by default. No images, screen recordings or GPS logs in GitHub.
+- Compare GPS clusters only within location uncertainty and direction/context; display repeated road-like candidates from distinct trips/testers, unknown count and coverage. Zero reports do not establish safe roads. No individual rider or vehicle scoring, accusations or public heatmap of private journeys.
+- Administrator dashboard: owner-only authenticated access, aggregation across opted-in testers, daily counts, coverage/uncertainty, rough-road hypotheses, repeated location clusters and labels. Display points only when safe and authorized. Publish no records or official complaints automatically.
+
+## Zero-cost beta candidate
+Supabase free Postgres project (500 MB database, two free projects, inactivity pause after approximately seven days; quota subject to change). Prefer a private project with no paid upgrade; do not provision until owner approves provider/account and privacy controls. Optional PostGIS and OSM-compatible roads; road names from licensed data only. Sources: https://supabase.com/pricing ; https://supabase.com/docs/guides/database/postgres/row-level-security ; https://supabase.com/docs/guides/platform/free-project-pausing .
+- Use authenticated scoped writes and row-level security. Only each tester can read/delete their own rows. Admin credential remains server-side; never embed service role key in APK. Test cross-tester isolation and unauthorized writes, revocation, deletion, limits, duplicate and interrupted uploads. Free-tier pause means delayed uploads, not data loss assurance.
+- Set a short retention policy (e.g. 30 days exact pins, delete after evaluation; retain non-identifying aggregates only). Confirm retention, tester access, and consent wording before real beta.
+- Test all flows using synthetic data before enrolling real testers; review actual data protection requirements before public launch.
