@@ -34,7 +34,7 @@ window.roadaUpdate=function(data){
   for(const s of segments)L.polyline(s,{color:'#007aff',weight:5,opacity:.85}).addTo(pathLayer);
   for(const p of pins.slice(0,500))L.circleMarker(ll(p),{radius:6,color:'white',weight:2,fillColor:Number.isFinite(p.score)?(p.score<55?'#34c759':p.score<65?'#ffcc00':p.score<78?'#ff9500':'#ff453a'):(p.cause==='road-like'?'#ff453a':p.cause==='manoeuvre-like'?'#ff9f0a':'#8e8e93'),fillOpacity:1}).addTo(pinLayer);
   for(const p of repeats.slice(0,100))L.circleMarker(ll(p),{radius:10,color:'#5856d6',weight:3,fillOpacity:0}).addTo(repeatLayer);
-  for(const p of pois.slice(0,40)){const marker=L.circleMarker(ll(p),{radius:7,color:'white',weight:2,fillColor:'#007d75',fillOpacity:1}).addTo(poiLayer);if(!data.live){const el=document.createElement('span');el.textContent=(p.name||'Fuel station')+' • '+(p.fuel||[]).join('/');marker.bindTooltip(el);}}
+  for(const p of pois.slice(0,40)){const marker=L.circleMarker(ll(p),{radius:7,color:'white',weight:2,fillColor:'#007d75',fillOpacity:1}).addTo(poiLayer);if(!data.live){const el=document.createElement('span');el.textContent=(p.name||'Fuel station')+' • '+((p.fuel||[]).length?(p.fuel||[]).join('/'):'Fuel types unlisted');marker.bindTooltip(el);}}
  }
  if(first){first=false;if(!data.live&&(route.length+pins.length)>1){const bounds=L.latLngBounds([...route,...pins].map(ll));if(bounds.isValid())map.fitBounds(bounds,{padding:[24,24],maxZoom:18});}}
 };

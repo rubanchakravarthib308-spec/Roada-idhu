@@ -18,6 +18,7 @@ import { groupImpacts, recurringCandidates } from './src/rideInsights';
 import { nearbyStations, sampleStations, parsePoiData, type LocalPoiData } from './src/fuelPOIs';
 import { BetaSyncPanel } from './src/BetaSyncPanel';
 import { bundledFuelPOIs } from './src/bundledFuelPOIs';
+import { ForegroundCheckpoint, mergeRecoveredRide, FOREGROUND_CHECKPOINT_INTERVAL_MS, MAX_FOREGROUND_RIDE_MS, MAX_FOREGROUND_IMPACTS } from './src/foregroundCheckpoint';
 
 const STORAGE = 'tn-road-impact:rides:v1';
 const PROFILE_STORAGE='roada-vehicle-profiles:v4';
@@ -26,7 +27,7 @@ const POI_STORAGE='roada-local-pois:v1';
 const profileId=()=> 'vehicle-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,14);
 type Phase = 'idle' | 'starting' | 'recording' | 'saving';
 type Session = { id: string; start: number; detector: Detector; location: Fix | null; distance: number;
-  impacts: Impact[]; subscriptions: Array<{remove():void}>; lastDisplay: number; sampleCount: number; dropped: number; sensitivity: Sensitivity; route?: Fix[]; routeTruncated?:boolean; setupKey?:string|null; stableMount:boolean; vehicleProfile:VehicleProfile;tariff:TariffSnapshot|null; paused:boolean;stops:RideStop[] };
+  impacts: Impact[]; subscriptions: Array<{remove():void}>; lastDisplay: number; sampleCount: number; dropped: number; sensitivity: Sensitivity; route?: Fix[]; routeTruncated?:boolean; setupKey?:string|null; stableMount:boolean; vehicleProfile:VehicleProfile;tariff:TariffSnapshot|null; paused:boolean;stops:RideStop[];lastCheckpoint:number };
 const colors = { bg:'#F2F2F7', ink:'#1C1C1E', soft:'#636366', accent:'#007AFF', card:'#FFFFFF', muted:'#E5E5EA' };
 const en = {
   title:'ROADA IDHU?', subtitle:'Voice of the road', language:'தமிழ்', intro:'Every jolt tells a story.',
@@ -113,12 +114,16 @@ export default function App() {
   const [current,setCurrent] = useState<Ride|null>(null);
   const [metrics,setMetrics] = useState({distance:0,count:0,total:null as number|null,gps:false,samples:0,routePoints:0,speedKmh:null as number|null});
   const session = useRef<Session|null>(null);
+  const checkpoint=useRef(new ForegroundCheckpoint(AsyncStorage));
+  const [checkpointWarning,setCheckpointWarning]=useState(false);
   const mounted = useRef(true);
   const persist = async (next: Ride[]) => {
     await AsyncStorage.setItem(STORAGE,JSON.stringify(next));
     historyRef.current=next; if(mounted.current)setRides(next);
   };
   const changePhase = (p:Phase)=>{phaseRef.current=p;if(mounted.current)setPhase(p);};
+  const snapshot=(x:Session,end=Date.now(),why?:string):Ride=>({id:x.id,start:x.start,end,distance:x.distance,impacts:[...x.impacts],demo:false,interrupted:why?true:undefined,interruptionReason:why,sensitivity:x.sensitivity,pricingVersion:'v4',route:x.route,routeTruncated:x.routeTruncated,setupKey:x.setupKey,stableMount:x.stableMount,vehicleProfile:x.vehicleProfile,tariff:x.tariff,stops:x.stops,samples:x.sampleCount,dropped:x.dropped});
+  const saveCheckpoint=(x:Session,force=false)=>{const now=Date.now();if(nativeRecorder||session.current!==x||(!force&&now-x.lastCheckpoint<FOREGROUND_CHECKPOINT_INTERVAL_MS))return;x.lastCheckpoint=now;void checkpoint.current.write(snapshot(x,now)).then(()=>{if(mounted.current)setCheckpointWarning(false)}).catch(()=>{if(mounted.current)setCheckpointWarning(true)});};
   useEffect(()=>{
     mounted.current=true;
     AsyncStorage.getItem(PROFILE_STORAGE).then(async raw=>{
@@ -126,29 +131,37 @@ export default function App() {
       const legacy=await AsyncStorage.getItem(LEGACY_PROFILE);if(legacy&&mounted.current){const v=JSON.parse(legacy);const p=newProfile(profileId());if(typeof v.label==='string')p.nickname=v.label.slice(0,60);if(['car','bike','other'].includes(v.type))p.vehicleClass=v.type;setProfiles([p]);setActiveProfileId(p.id);}
     }).catch(()=>{}).finally(()=>{if(mounted.current)setProfileLoaded(true)});
     AsyncStorage.getItem(POI_STORAGE).then(raw=>{if(raw&&mounted.current)setPoiData(parsePoiData(raw))}).catch(()=>{});
-    AsyncStorage.getItem(STORAGE).then(data=>{
+    AsyncStorage.getItem(STORAGE).then(async data=>{
       if(!mounted.current)return;
-      if(data){const parsed:unknown=JSON.parse(data);
-        if(!Array.isArray(parsed))throw Error('Invalid ride storage');
-        historyRef.current=parsed as Ride[];setRides(historyRef.current);}
-      setLoaded(true);
+      let history:Ride[]=[];
+      if(data){const parsed:unknown=JSON.parse(data);if(!Array.isArray(parsed))throw Error('Invalid ride storage');history=parsed as Ride[];}
+      // Expo Go/iOS has no Android foreground service. Recover only on-device;
+      // deduplicate if previous final save finished before checkpoint cleanup.
+      if(!nativeRecorder){
+        const recovered=await checkpoint.current.read();if(!mounted.current)return;
+        const merged=mergeRecoveredRide(history,recovered);history=merged.history;
+        if(merged.added)await AsyncStorage.setItem(STORAGE,JSON.stringify(history));
+        if(recovered){await checkpoint.current.clear().catch(()=>{});if(merged.added&&mounted.current){setCurrent(recovered);setTab('history');}}
+      }
+      if(!mounted.current)return;
+      historyRef.current=history;setRides(history);setLoaded(true);
     }).catch(()=>Alert.alert('Storage',en.storageError));
     return ()=>{mounted.current=false;session.current?.subscriptions.forEach(sub=>sub.remove());session.current=null;};
   },[]);
   useEffect(()=>{if(profileLoaded){const timer=setTimeout(()=>void AsyncStorage.setItem(PROFILE_STORAGE,JSON.stringify({profiles,activeId:profile.id,sensitivity,recordRoute})).catch(()=>{}),300);return()=>clearTimeout(timer);}},[profiles,profile.id,profileLoaded,sensitivity,recordRoute]);
   const replaceProfile=(p:VehicleProfile)=>setProfiles(list=>list.map(x=>x.id===p.id?p:x));
   const addProfile=()=>{if(profiles.length>=20)return Alert.alert('Profile limit','Save up to 20 local profiles.');const p=newProfile(profileId());setProfiles(list=>[...list,p]);setActiveProfileId(p.id)};
-  const finish = async (fromBackground=false) => {
+  const finish = async (fromBackground=false,why="Foreground recorder left app") => {
     const expense=fromBackground?undefined:validExpense(stopExpense);if(!fromBackground&&paused&&expense===null){Alert.alert(t.fail,'Enter a valid optional expense.');return;}
     if(nativeMode&&nativeRecorder){try{changePhase('saving');await nativeRecorder.stopRide(paused?expense??null:null);}catch(e){changePhase('recording');Alert.alert(t.fail,String(e));}return;}
     const x=session.current;
     if(!x || phaseRef.current!=='recording')return;
     changePhase('saving');session.current=null;x.subscriptions.forEach(sub=>sub.remove());
     if(x.paused&&x.stops.length){const st=x.stops[x.stops.length-1];st.endedAt=Date.now();if(expense!==undefined&&expense!==null)st.expense=expense;}
-    const ride:Ride={id:x.id,start:x.start,end:Date.now(),distance:x.distance,impacts:[...x.impacts],demo:false,interrupted:fromBackground||undefined,interruptionReason:fromBackground?'Foreground recorder left app':undefined,sensitivity:x.sensitivity,pricingVersion:'v4',route:x.route,routeTruncated:x.routeTruncated,setupKey:x.setupKey,stableMount:x.stableMount,vehicleProfile:x.vehicleProfile,tariff:x.tariff,stops:x.stops,samples:x.sampleCount,dropped:x.dropped};
+    const ride=snapshot(x,Date.now(),fromBackground?why:undefined);
     if(mounted.current)setCurrent(ride);setDetailsOpen(false);setTab('history');
-    try{await persist([ride,...historyRef.current].slice(0,50));}
-    catch{Alert.alert('Storage',t.storageError);}
+    try{await persist([ride,...historyRef.current].slice(0,50));await checkpoint.current.clear().catch(()=>{});}
+    catch{if(!nativeRecorder){setLoaded(false);setCheckpointWarning(true);void checkpoint.current.write(ride).catch(()=>{});}Alert.alert('Storage',t.storageError+' Restart the app to recover the last checkpoint.');}
     finally{setPaused(false);setStopExpense('');changePhase('idle');}
   };
   // Native recorder owns background sampling. JS polls only when visible; completed
@@ -190,7 +203,7 @@ export default function App() {
       if(state!=='active'&&phaseRef.current==='recording'&&session.current)void finish(true);
       if(state==='active')void syncNative();
     });
-    const interval=setInterval(()=>void syncNative(),700);
+    const interval=setInterval(()=>{void syncNative();const active=session.current;if(!nativeRecorder&&active&&phaseRef.current==='recording'&&foreground.current){if(Date.now()-active.start>=MAX_FOREGROUND_RIDE_MS)void finish(true,'Four-hour foreground ride limit');else saveCheckpoint(active);}},700);
     if(loaded)void syncNative();
     return ()=>{sub.remove();clearInterval(interval)};
   },[loaded,tamil,nativeMode]);
@@ -236,13 +249,17 @@ export default function App() {
       const motion=await DeviceMotion.requestPermissionsAsync();
       const location=await Location.requestForegroundPermissionsAsync();
       if(!motion.granted || !location.granted)throw Error(t.denied);
+      if(Platform.OS==='ios'&&location.ios?.accuracy==='reduced')throw Error(tamil?'அமைப்புகளில் துல்லிய இட அனுமதியை இயக்கவும்.':'Enable Precise Location for ROADA IDHU? (or Expo Go) in iPhone Settings.');
+      if(!await Location.hasServicesEnabledAsync())throw Error(tamil?'இட சேவைகளை இயக்கவும்.':'Enable Location Services in Settings.');
       if(AppState.currentState!=='active')throw Error(t.fail);
       const now=Date.now();
       x={id:'ride-'+now,start:now,detector:new Detector(sensitivity),location:null,distance:0,
-        impacts:[],subscriptions:[],lastDisplay:0,sampleCount:0,dropped:0,sensitivity,route:recordRoute?[]:undefined,setupKey,stableMount,vehicleProfile,tariff,paused:false,stops:[]};
+        impacts:[],subscriptions:[],lastDisplay:0,sampleCount:0,dropped:0,sensitivity,route:recordRoute?[]:undefined,setupKey,stableMount,vehicleProfile,tariff,paused:false,stops:[],lastCheckpoint:now};
       const active=x;session.current=active;
+      setCheckpointWarning(false);await checkpoint.current.write(snapshot(active,now));
+      if(AppState.currentState!=='active')throw Error(t.fail);
       const gpsSub=await Location.watchPositionAsync({accuracy:Location.Accuracy.High,distanceInterval:3,timeInterval:1000},f=>{
-        if(session.current!==active)return;
+        if(session.current!==active||AppState.currentState!=='active')return;
         const prior=active.location,next=readFix(f),now=Date.now();
         if(!validFix(next,now)){active.location=null;return;}
         setMapPosition({latitude:next.latitude,longitude:next.longitude,accuracy:next.accuracy});
@@ -258,19 +275,19 @@ export default function App() {
       active.subscriptions.push(gpsSub);
       DeviceMotion.setUpdateInterval(20);
       const motionSub=DeviceMotion.addListener(sample=>{
-        if(session.current!==active || phaseRef.current!=='recording'||active.paused)return;
+        if(session.current!==active||AppState.currentState!=='active'||phaseRef.current!=='recording'||active.paused)return;
         const now=Date.now();
         const vertical=sample.acceleration?verticalAcceleration(sample.acceleration,sample.accelerationIncludingGravity):null;
         if(vertical===null){active.dropped++;return;}
         active.sampleCount++;
         const event=active.detector.process(now,vertical,active.location);
-        if(event){active.impacts.push({...event,cause:'unknown'});setLivePins(active.impacts.slice(-60));}
+        if(event){active.impacts.push({...event,cause:'unknown'});setLivePins(active.impacts.slice(-60));saveCheckpoint(active);if(active.impacts.length>=MAX_FOREGROUND_IMPACTS){void finish(true,'Foreground impact storage limit');return;}}
         if(event || now-active.lastDisplay>=250){active.lastDisplay=now;
           setMetrics({distance:active.distance,count:active.impacts.length,total:protestTotal(active.impacts,'v4',active.tariff),
             gps:validFix(active.location,now)&&(active.location.speed??0)>=1.5,samples:active.sampleCount,routePoints:active.route?.length??0,speedKmh:validFix(active.location,now)&&typeof active.location.speed==='number'&&active.location.speed>=0?active.location.speed*3.6:null});}
       });
       active.subscriptions.push(motionSub);setMetrics({distance:0,count:0,total:null,gps:false,samples:0,routePoints:0,speedKmh:null as number|null});changePhase('recording');
-    }catch(error){x?.subscriptions.forEach(sub=>sub.remove());session.current=null;changePhase('idle');
+    }catch(error){x?.subscriptions.forEach(sub=>sub.remove());session.current=null;if(x&&!nativeRecorder)await checkpoint.current.clear().catch(()=>{});changePhase('idle');
       setNativePending(false);Alert.alert(t.fail,error instanceof Error?error.message:t.fail);}
     finally{nativeTransition.current=false;}
   };
@@ -328,8 +345,8 @@ export default function App() {
   const stationPosition=current?.impacts[0]??mapPosition;
   const stations=fuelLayer?nearbyStations(current?.demo?sampleStations:poiData,stationPosition):[];
   const stationNote=fuelLayer?(current?.demo?'Synthetic fuel station demo':poiData?(stations.length?poiData.source+' · '+poiData.license:'No nearby stations in local dataset'):'No licensed local station dataset. Live lookup unavailable.'):undefined;
-  const pause=()=>{if(phaseRef.current!=='recording'||paused||((metrics.speedKmh??0)>5))return;Alert.alert(tamil?'பயணத்தை இடைநிறுத்தவா?':'Pause only when safely parked',tamil?'வாகனத்தை நிறுத்திய பின் மட்டும்.':'Confirm you are parked or a passenger.',[{text:t.cancel,style:'cancel'},{text:tamil?'இடைநிறுத்து':'Pause',onPress:()=>{if(nativeMode&&nativeRecorder)void nativeRecorder.pauseRide(stopReason).catch(e=>Alert.alert(t.fail,String(e)));else if(session.current&&!session.current.paused){session.current.paused=true;session.current.stops.push({reason:stopReason,startedAt:Date.now()});setPaused(true);}}}]);};
-  const resume=()=>{const expense=validExpense(stopExpense);if(expense===null){Alert.alert(t.fail,'Enter a valid optional expense.');return;}if(nativeMode&&nativeRecorder)void nativeRecorder.resumeRide(expense??null).then(()=>setStopExpense('')).catch(e=>Alert.alert(t.fail,String(e)));else if(session.current&&session.current.paused){const x=session.current;const stop=x.stops[x.stops.length-1];stop.endedAt=Date.now();if(expense!==undefined)stop.expense=expense;x.paused=false;x.location=null;x.detector=new Detector(x.sensitivity);setPaused(false);setStopExpense('');}};
+  const pause=()=>{if(phaseRef.current!=='recording'||paused||((metrics.speedKmh??0)>5))return;Alert.alert(tamil?'பயணத்தை இடைநிறுத்தவா?':'Pause only when safely parked',tamil?'வாகனத்தை நிறுத்திய பின் மட்டும்.':'Confirm you are parked or a passenger.',[{text:t.cancel,style:'cancel'},{text:tamil?'இடைநிறுத்து':'Pause',onPress:()=>{if(nativeMode&&nativeRecorder)void nativeRecorder.pauseRide(stopReason).catch(e=>Alert.alert(t.fail,String(e)));else if(session.current&&!session.current.paused){if(session.current.stops.length>=100){Alert.alert('Stop limit','End this ride and begin a new one.');return;}session.current.paused=true;session.current.stops.push({reason:stopReason,startedAt:Date.now()});saveCheckpoint(session.current,true);setPaused(true);}}}]);};
+  const resume=()=>{const expense=validExpense(stopExpense);if(expense===null){Alert.alert(t.fail,'Enter a valid optional expense.');return;}if(nativeMode&&nativeRecorder)void nativeRecorder.resumeRide(expense??null).then(()=>setStopExpense('')).catch(e=>Alert.alert(t.fail,String(e)));else if(session.current&&session.current.paused){const x=session.current;const stop=x.stops[x.stops.length-1];stop.endedAt=Date.now();if(expense!==undefined)stop.expense=expense;x.paused=false;x.location=null;x.detector=new Detector(x.sensitivity);saveCheckpoint(x,true);setPaused(false);setStopExpense('');}};
   const lang=tamil?1:0;
   return <SafeAreaView style={s.safe}>
     <StatusBar style="dark"/>
@@ -344,6 +361,7 @@ export default function App() {
         <Text style={s.big}>{metrics.count}</Text><Text style={s.onDark}>{t.status}</Text>
         <Text style={s.onDark}>{(metrics.distance/1000).toFixed(2)} km · {money(metrics.total)}</Text>
         <Text style={s.subDark}>{tamil?'விளக்க மதிப்பு மட்டும்':'Illustrative value · finalised after grouping'}</Text>
+        {!nativeMode&&checkpointWarning&&<Text style={s.small}>{tamil?'இடைக்கால சேமிப்பு தோல்வி':'Local checkpoint delayed; keep app open.'}</Text>}
         <Text style={s.subDark}>{metrics.gps?t.ready:t.noGps} · {calibration?.complete?(tamil?'அமைப்பு தயார்':'Calibration ready'):(tamil?'காரணம் உறுதி இல்லை':'Cause quality uncertain')}</Text>
         {phase==='recording'&&<Text style={s.subDark}>{nativeMode?(tamil?'Android அறிவிப்புடன் பின்னணியில் பதிவு.':'Android recording runs with a visible notification even in other apps.'):t.awake}</Text>}
         {phase==='recording'&&paused?<><TextInput accessibilityLabel="Optional stop expense" value={stopExpense} onChangeText={setStopExpense} placeholder="Optional expense ₹" keyboardType="decimal-pad" style={s.input}/><Button label={tamil?'தொடரவும்':'Resume'} onPress={resume}/></>:phase==='recording'&&(metrics.speedKmh??0)<=5?<><Dropdown label={tamil?'நிறுத்த காரணம்':'Stop reason'} value={stopReason} options={stopReasons} tamil={tamil} onChange={setStopReason}/><Button label={tamil?'இடைநிறுத்து':'Pause & log stop'} secondary onPress={pause}/></>:null}
@@ -383,7 +401,7 @@ export default function App() {
         <Pressable accessibilityRole="button" onPress={()=>setSensitivity('standard')} style={[s.seg,sensitivity==='standard'&&s.segActive]}><Text style={s.strong}>{tamil?'இயல்பு':'Standard'}</Text></Pressable><Pressable accessibilityRole="button" onPress={()=>setSensitivity('sensitive')} style={[s.seg,sensitivity==='sensitive'&&s.segActive]}><Text style={s.strong}>{tamil?'அதிகம்':'Higher (trial)'}</Text></Pressable></View>
         <View style={s.toggle}><Text style={[s.strong,s.flex]}>{tamil?'வழித்தடத்தைச் சேமி':'Remember route (local)'}</Text><Switch accessibilityLabel="Remember route" value={recordRoute} onValueChange={setRecordRoute}/></View>
         <VehiclePanel profile={profile} profiles={profiles} tamil={tamil} open={profileOpen} onToggle={()=>setProfileOpen(!profileOpen)} onChange={replaceProfile} onSelect={setActiveProfileId} onAdd={addProfile}/>
-        <Text style={s.small}>{nativeRecorder?(tamil?'Android பின்னணி பதிவு':'Android background recording'):(tamil?'முன்னணி பதிவு மட்டும்':'Foreground-only recording')} · {tamil?'சாதனத்தில் மட்டும்':'Local only'}</Text>
+        <Text style={s.small}>{nativeRecorder?(tamil?'Android பின்னணி பதிவு':'Android background recording'):(tamil?'முன்னணி பதிவு மட்டும்':'Foreground-only · keep app visible')} · {tamil?'சாதனத்தில் மட்டும்':'Local only'}</Text>
         <Button label={t.demo} secondary onPress={()=>{setCurrent({...demoRide(),pricingVersion:'v4',vehicleProfile:{...profile},tariff:tariffFor(profile)});setDetailsOpen(false)}}/></View>}
       {tab==='history'&&<View style={s.card}><Text style={s.heading}>{t.history}</Text>
         <Text style={s.small}>{repeated.length} {tamil?'மீண்டும் பதிவான இடங்கள்':'recent repeat candidate locations'} · {tamil?'உறுதி செய்யப்படவில்லை':'unverified'}</Text>
