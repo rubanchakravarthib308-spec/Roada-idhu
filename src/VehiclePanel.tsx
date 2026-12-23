@@ -1,0 +1,42 @@
+import React,{useState} from 'react';
+import {Modal,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
+import {compatibleFuels,vehicleClasses,mounts,tariffFor,validBaseline,type VehicleProfile,type VehicleClass,type Fuel,type Mount} from './vehicle';
+const names:Record<string,[string,string]>={
+ bike:['Bike','பைக்'],scooter:['Scooter','ஸ்கூட்டர்'],auto:['Auto','ஆட்டோ'],car:['Car','கார்'],suv:['SUV','எஸ்யூவி'],taxi:['Taxi','டாக்சி'],lgv:['Light goods vehicle','சிறிய சரக்கு வாகனம்'],mgv:['Medium truck','நடுத்தர லாரி'],hgv:['Heavy truck','கனரக லாரி'],bus:['Bus','பேருந்து'],other:['Other','மற்றவை'],
+ petrol:['Petrol','பெட்ரோல்'],diesel:['Diesel','டீசல்'],ev:['Electric / EV','மின்சாரம்'],cng:['CNG','சிஎன்ஜி'],lpg:['LPG','எல்பிஜி'],hybrid:['Hybrid','ஹைப்ரிட்'],
+ fixed:['Secure fixed mount','பாதுகாப்பாக பொருத்தியது'],'passenger-handheld':['Passenger handheld','பயணி கையில்'],'loose-unknown':['Loose / unknown','தெரியவில்லை'],
+ normal:['Normal stop','சாதாரண நிறுத்தம்'],traffic:['Traffic','போக்குவரத்து'],fuel:['Fuel','எரிபொருள்'],puncture:['Flat tyre','பஞ்சர்'],breakdown:['Breakdown','பழுது'],incident:['Incident','சம்பவம்'],rest:['Rest','ஓய்வு'],'prefer-not':['Prefer not to say','சொல்ல விருப்பமில்லை'],
+};
+export const optionLabel=(v:string,tamil:boolean)=>names[v]?.[tamil?1:0]??v;
+export function Dropdown<T extends string>({label,value,options,onChange,tamil}:{label:string;value:T;options:readonly T[];onChange:(value:T)=>void;tamil:boolean}){
+ const [open,setOpen]=useState(false);
+ return <><Pressable accessibilityRole="button" accessibilityLabel={label} onPress={()=>setOpen(true)} style={s.field}><View style={{flex:1}}><Text style={s.caption}>{label}</Text><Text style={s.value}>{optionLabel(value,tamil)}</Text></View><Text style={s.value}>⌄</Text></Pressable>
+ <Modal visible={open} transparent animationType="fade" onRequestClose={()=>setOpen(false)}><View style={s.overlay}><Pressable accessibilityLabel="Close" style={StyleSheet.absoluteFill} onPress={()=>setOpen(false)}/><View style={s.sheet}><Text style={s.heading}>{label}</Text><ScrollView style={{maxHeight:460}}>{options.map(k=><Pressable key={k} onPress={()=>{setOpen(false);onChange(k)}} style={s.option}><Text style={s.value}>{optionLabel(k,tamil)}</Text><Text style={{fontWeight:'800',color:'#007aff'}}>{k===value?'✓':''}</Text></Pressable>)}</ScrollView></View></View></Modal></>;
+}
+export function VehiclePanel({profile,profiles,tamil,open,onToggle,onChange,onSelect,onAdd}:{profile:VehicleProfile;profiles:VehicleProfile[];tamil:boolean;open:boolean;onToggle:()=>void;onChange:(p:VehicleProfile)=>void;onSelect:(id:string)=>void;onAdd:()=>void}){
+ const [maintenance,setMaintenance]=useState(false);
+ const [expense,setExpense]=useState('');const [distance,setDistance]=useState('');const [period,setPeriod]=useState('');
+ const tariff=tariffFor(profile);
+ const baseline={expense:Number(expense),distanceKm:Number(distance),period};const canSave=!!expense.trim()&&!!distance.trim()&&validBaseline(baseline);
+ return <View style={s.panel}><Pressable accessibilityRole="button" onPress={onToggle} style={s.row}><View style={{flex:1}}><Text style={s.caption}>{tamil?'வாகனம்':'VEHICLE'}</Text><Text style={s.heading}>{profile.nickname.trim()||optionLabel(profile.vehicleClass,tamil)} · {optionLabel(profile.fuel,tamil)}</Text><Text style={s.caption}>{optionLabel(profile.mount,tamil)}</Text></View><Text style={s.blue}>{open?'⌃':'⌄'}</Text></Pressable>
+ {open&&<View style={{gap:8}}>
+ <ScrollView horizontal showsHorizontalScrollIndicator={false}><View style={{flexDirection:'row',gap:8}}>{profiles.map((x,n)=><Pressable key={x.id} onPress={()=>onSelect(x.id)} style={[s.pill,x.id===profile.id&&s.checked]}><Text style={{color:x.id===profile.id?'#fff':'#1c1c1e',fontWeight:'700'}}>{x.nickname||optionLabel(x.vehicleClass,tamil)+' '+(n+1)}</Text></Pressable>)}<Pressable onPress={onAdd} style={s.pill}><Text style={s.blue}>+ {tamil?'புதியது':'New'}</Text></Pressable></View></ScrollView>
+ <Dropdown label={tamil?'வாகன வகை':'Vehicle category'} value={profile.vehicleClass} options={vehicleClasses} tamil={tamil} onChange={(c:VehicleClass)=>{const options=compatibleFuels(c);onChange({...profile,vehicleClass:c,fuel:options.includes(profile.fuel)?profile.fuel:options[0],baseline:undefined});setMaintenance(false)}}/>
+ <Dropdown label={tamil?'எரிபொருள்':'Powertrain'} value={profile.fuel} options={compatibleFuels(profile.vehicleClass)} tamil={tamil} onChange={(fuel:Fuel)=>{onChange({...profile,fuel,baseline:undefined});setMaintenance(false)}}/>
+ <Dropdown label={tamil?'கைப்பேசி பொருத்தம்':'Phone mount'} value={profile.mount} options={mounts} tamil={tamil} onChange={(mount:Mount)=>onChange({...profile,mount})}/>
+ <TextInput accessibilityLabel="Local vehicle nickname" placeholder={tamil?'உள்ளூர் பெயர் (விருப்பம்)':'Nickname (local only)'} value={profile.nickname} maxLength={60} onChangeText={nickname=>onChange({...profile,nickname})} style={s.input}/>
+ {profile.mount==='fixed'&&<TextInput accessibilityLabel="Mount position" placeholder={tamil?'பொருத்திய இடம்':'Mount position e.g. dashboard'} value={profile.mountPosition||''} maxLength={32} onChangeText={mountPosition=>onChange({...profile,mountPosition})} style={s.input}/>}
+ <TextInput accessibilityLabel="Vehicle model" placeholder={tamil?'மாடல் (விருப்பம்)':'Make / model (optional)'} value={profile.model||''} maxLength={60} onChangeText={model=>onChange({...profile,model})} style={s.input}/>
+ <TextInput accessibilityLabel="Model year" placeholder={tamil?'ஆண்டு (விருப்பம்)':'Model year (optional)'} value={profile.year||''} keyboardType="number-pad" maxLength={4} onChangeText={year=>onChange({...profile,year:year.replace(/[^0-9]/g,'')})} style={s.input}/>
+ <TextInput accessibilityLabel="Odometer kilometres" placeholder="Odometer km (optional)" value={profile.odometer==null?'':String(profile.odometer)} keyboardType="number-pad" maxLength={8} onChangeText={v=>onChange({...profile,odometer:v?Number(v.replace(/[^0-9]/g,'')):undefined})} style={s.input}/>
+ <Pressable onPress={()=>{setExpense(String(profile.baseline?.expense??''));setDistance(String(profile.baseline?.distanceKm??''));setPeriod(profile.baseline?.period??'');setMaintenance(!maintenance)}}><Text style={s.blue}>{tamil?'பராமரிப்பு செலவு':'Maintenance baseline'} · {tariff?'₹'+tariff.baseline.toFixed(2)+'/km':(tamil?'தரவு இல்லை':'Unavailable')} {maintenance?'⌃':'⌄'}</Text></Pressable>
+ {maintenance&&<><Text style={s.caption}>{tamil?'உங்கள் செலவு மற்றும் தூரம்; உண்மை சாலை இழப்பு அல்ல.':'Optional expense and distance for the same maintenance period. Scenario only.'}</Text>
+ <TextInput accessibilityLabel="Maintenance expense rupees" placeholder="Expense ₹" keyboardType="decimal-pad" value={expense} onChangeText={setExpense} style={s.input}/>
+ <TextInput accessibilityLabel="Maintenance distance" placeholder="Distance km" keyboardType="decimal-pad" value={distance} onChangeText={setDistance} style={s.input}/>
+ <TextInput accessibilityLabel="Maintenance period" placeholder="Period (e.g. Jan–Dec 2026)" maxLength={100} value={period} onChangeText={setPeriod} style={s.input}/>
+ <Pressable disabled={!canSave} onPress={()=>{onChange({...profile,baseline});setMaintenance(false)}} style={[s.pill,!canSave&&{opacity:.4}]}><Text style={s.blue}>{tamil?'சேமி':'Use owner baseline'}</Text></Pressable>
+ {profile.baseline&&<Pressable onPress={()=>{onChange({...profile,baseline:undefined});setMaintenance(false)}}><Text style={s.blue}>{tamil?'நீக்கு':'Clear owner baseline'}</Text></Pressable>}</>}
+ </View>}
+ </View>;
+}
+const s=StyleSheet.create({panel:{backgroundColor:'#f2f2f7',borderRadius:16,padding:12,gap:10},row:{flexDirection:'row',alignItems:'center',gap:8},caption:{color:'#636366',fontSize:12,lineHeight:16},heading:{fontSize:17,fontWeight:'800',color:'#1c1c1e'},blue:{color:'#007aff',fontWeight:'800',fontSize:14},field:{backgroundColor:'white',borderRadius:12,padding:11,flexDirection:'row',alignItems:'center',gap:8},value:{fontSize:15,fontWeight:'700',color:'#1c1c1e'},input:{backgroundColor:'white',padding:12,borderRadius:12,color:'#1c1c1e',fontSize:15},pill:{padding:10,backgroundColor:'white',borderRadius:10},checked:{backgroundColor:'#007aff'},overlay:{flex:1,justifyContent:'center',padding:24,backgroundColor:'#0005'},sheet:{backgroundColor:'white',padding:18,borderRadius:20,gap:12},option:{paddingVertical:16,borderTopWidth:StyleSheet.hairlineWidth,borderColor:'#e5e5ea',flexDirection:'row',justifyContent:'space-between'}});
