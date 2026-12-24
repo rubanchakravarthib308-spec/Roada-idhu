@@ -1,5 +1,5 @@
 import type { Cause, MotionWindow } from './evidence';
-import { priceFor, weightedValue, weight, money } from './vehicle.ts';
+import { priceFor, weightedValue, weight, money, maintenanceBreakdown } from './vehicle.ts';
 import type { TariffSnapshot, VehicleProfile, RideStop } from './vehicle';
 import { groupImpacts } from './rideInsights.ts';
 // Adapted in concept from Dear Gormint (MIT), copyright 2026 Pankaj Tanwar.
@@ -100,6 +100,17 @@ export function report(ride: Ride, tamil: boolean, includeLocations: boolean): s
     : ['ROADA IDHU? — '+(ride.demo?'SYNTHETIC DEMO':'Ride report'), 'Suspected road impacts: '+count,
        'Distance: '+(ride.distance/1000).toFixed(2)+' km', (v4?'Illustrative impact value: '+money(total):'Satirical bill: ₹'+total),
        'Independent prototype. Not a government document or compensation claim. Verify suspected potholes manually.'];
+  if(v4){
+    const b=maintenanceBreakdown(ride.distance,total,ride.tariff);
+    if(b)lines.push(
+      (tamil?'வழக்கமான பராமரிப்பு மதிப்பீடு: ':'Normal maintenance estimate: ')+money(b.normal),
+      (tamil?'மொத்த பயணப் பராமரிப்பு மதிப்பீடு: ':'Ride maintenance total: ')+money(b.total),
+      (tamil?'தூரப் பெருக்கி: ':'Distance multiplier: ')+'×'+b.multiplier,
+      (tamil?'விளக்கப் பெருக்க மதிப்பு: ':'Adjusted illustrative value: ')+money(b.adjusted),
+      tamil?'பயனர் தேர்ந்தெடுத்த மதிப்பீட்டு முறை; உண்மை இழப்பு அல்ல. எரிபொருள் செலவு சேர்க்கப்படவில்லை.':'User-defined distance scenario, not an actual charge or industry wear standard. Fuel excluded.'
+    );
+    else lines.push(tamil?'பயணப் பராமரிப்பு மதிப்பீடு கிடைக்கவில்லை.':'Ride maintenance breakdown unavailable (needs recorded distance and a valid maintenance baseline).');
+  }
   if(v4){lines.push(tamil?'v4 — மதிப்பீடு மட்டும், உண்மை இழப்பு அல்ல':'v4 illustrative scenario only; actual road-related loss not estimable');lines.push('Candidate motion episodes: '+groupImpacts(ride.impacts).length);if(ride.tariff)lines.push('Baseline ₹'+ride.tariff.baseline.toFixed(4)+'/km, '+ride.tariff.source+'; 25% / 5 weighted events/km');else lines.push('Maintenance baseline unavailable');if(ride.vehicleProfile)lines.push('Vehicle class / fuel: '+ride.vehicleProfile.vehicleClass+' / '+ride.vehicleProfile.fuel);if(ride.stops?.length)lines.push('Stops: '+ride.stops.length+' · downtime: '+Math.round(ride.stops.reduce((n,x)=>n+Math.max(0,(x.endedAt??ride.end)-x.startedAt),0)/1000)+'s · user-reported expenses: ₹'+ride.stops.reduce((n,x)=>n+(x.expense??0),0).toFixed(2));}
   else lines.push(tamil?('கணக்கு முறை: '+(ride.pricingVersion==='v3'?'v0.3':'v0.1/0.2')):('Tariff: '+(ride.pricingVersion==='v3'?'v0.3 (₹5/10/15/25)':'legacy v0.1/0.2 (₹10/50/200)')));
   if(!ride.demo) lines.push(tamil ? ('உணர்திறன்: '+(ride.sensitivity==='sensitive'?'அதிகம் (சோதனை)':'இயல்பு')) : ('Sensitivity: '+(ride.sensitivity==='sensitive'?'Sensitive (experimental)':'Standard')));

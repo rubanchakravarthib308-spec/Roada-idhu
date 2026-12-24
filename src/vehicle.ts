@@ -43,6 +43,23 @@ export function priceFor(score:number,snapshot?:TariffSnapshot|null):number|null
  return !weight(score)?null:weightedValue(weight(score),snapshot);
 }
 export function money(value:number|null):string{return value===null||!Number.isFinite(value)?'—':'₹'+(Math.round((value+1e-9)*100)/100).toFixed(2)}
+// A user-defined awareness scenario, not an OEM wear tariff, invoice or claim.
+// Distance thresholds apply to the recorded metres (including decimal km).
+export const MAINTENANCE_SCENARIO='distance-multiplier-v1';
+export function distanceMultiplier(distanceM:number):number|null {
+ if(!Number.isFinite(distanceM)||distanceM<=0)return null;
+ return distanceM<=5000?50:distanceM<=10000?20:distanceM<=25000?15:distanceM<=40000?10:5;
+}
+export function maintenanceBreakdown(distanceM:number,impactValue:number|null,snapshot?:TariffSnapshot|null){
+ const multiplier=distanceMultiplier(distanceM);
+ if(multiplier===null||!snapshot||snapshot.version!=='v4'||!Number.isFinite(snapshot.baseline)||snapshot.baseline<0||impactValue===null||!Number.isFinite(impactValue)||impactValue<0)return null;
+ // Round each displayed component to paise, then add and scale the displayed total.
+ const paise=(n:number)=>Math.round((n+1e-9)*100);
+ const normal=paise(snapshot.baseline*distanceM/1000),impact=paise(impactValue);
+ const total=normal+impact,adjusted=total*multiplier;
+ if(![normal,impact,total,adjusted].every(Number.isSafeInteger))return null;
+ return {version:MAINTENANCE_SCENARIO,normal:normal/100,impact:impact/100,total:total/100,multiplier,adjusted:adjusted/100};
+}
 export function profileKey(p:VehicleProfile,sensitivity:string):string|null {
  return p.mount==='fixed'&&p.mountPosition?.trim()? [p.id,p.vehicleClass,p.fuel,p.mountPosition.trim().toLowerCase().slice(0,32),sensitivity].join('|').slice(0,128):null;
 }
