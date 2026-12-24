@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {newProfile,tariffFor,priceFor,money,profileKey,validExpense,weight,compatibleFuels} from '../src/vehicle.ts';
+import {newProfile,tariffFor,priceFor,money,profileKey,validExpense,weight,compatibleFuels,distanceMultiplier,maintenanceBreakdown} from '../src/vehicle.ts';
 import {demoRide,protestTotal,report,diagnosticReport} from '../src/detector.ts';
 import {groupImpacts,recurringCandidates} from '../src/rideInsights.ts';
 import {parsePoiData,nearbyStations,sampleStations} from '../src/fuelPOIs.ts';
@@ -59,3 +59,34 @@ test('manual V4 diagnostic report has nonidentifying tariff and stop metrics onl
 });
 
 test('new profile intentionally has no assumed vehicle tariff',()=>{const p=newProfile('vehicle-other-12345');assert.equal(p.vehicleClass,'other');assert.equal(p.fuel,'other');assert.equal(tariffFor(p),null);});
+
+test('distance scenario has continuous coverage and explicit inclusive boundaries',()=>{
+ assert.deepEqual([1,4999.99,5000,5000.01,10000,10000.01,25000,25000.01,40000,40000.01,50000].map(distanceMultiplier),[50,50,50,20,20,15,15,10,10,5,5]);
+ for(const invalid of [0,-1,NaN,Infinity])assert.equal(distanceMultiplier(invalid),null);
+});
+test('maintenance scenario rounds displayed parts, preserves impact tariff, and excludes fuel',()=>{
+ const tariff=tariffFor(p);
+ const b=maintenanceBreakdown(2190,1.302,tariff);
+ assert.deepEqual(b,{version:'distance-multiplier-v1',normal:.68,impact:1.30,total:1.98,multiplier:50,adjusted:99});
+ assert.equal(maintenanceBreakdown(2190,1.302,null),null);
+ assert.equal(maintenanceBreakdown(2190,null,tariff),null);
+ assert.equal(maintenanceBreakdown(0,1.302,tariff),null);
+ assert.equal(maintenanceBreakdown(2190,0,tariff).adjusted,34);
+ assert.equal(maintenanceBreakdown(2190,-1,tariff),null);
+ assert.equal(maintenanceBreakdown(2190,1.302,{...tariff,baseline:NaN}),null);
+});
+test('new split appears in shared ride report, legacy and diagnostic formats unchanged',()=>{
+ const d=demoRide(),ride={...d,demo:false,pricingVersion:'v4',distance:2190,tariff:tariffFor(p)};
+ const raw=report(ride,false,false),total=protestTotal(ride.impacts,'v4',ride.tariff),b=maintenanceBreakdown(ride.distance,total,ride.tariff);
+ assert.ok(raw.includes('Normal maintenance estimate: '+money(b.normal)));
+ assert.ok(raw.includes('Illustrative impact value: '+money(b.impact)));
+ assert.ok(raw.includes('Ride maintenance total: '+money(b.total)));
+ assert.ok(raw.includes('Distance multiplier: ×50'));
+ assert.ok(raw.includes('Adjusted illustrative value: '+money(b.adjusted)));
+ assert.ok(raw.includes('Fuel excluded'));
+ assert.doesNotMatch(raw,/12\.92|80\.19/);
+ assert.match(report(ride,true,false),/தூரப் பெருக்கி: ×50/);
+ assert.doesNotMatch(report({...ride,pricingVersion:'v3'},false,false),/Distance multiplier/);
+ assert.match(report({...ride,tariff:null},false,false),/breakdown unavailable/);
+ assert.equal(JSON.parse(diagnosticReport(ride)).illustrativeTotal,Number(total.toFixed(3)));
+});

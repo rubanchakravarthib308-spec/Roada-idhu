@@ -13,7 +13,7 @@ import { RouteTrace } from './src/RouteTrace';
 import { startRideDecision } from './src/startGate';
 import { MapCard, type MapPoint, type MapImpact } from './src/MapCard';
 import { VehiclePanel, Dropdown, optionLabel } from './src/VehiclePanel';
-import { newProfile, profileKey, tariffFor, weightedValue, money, stopReasons, validExpense, vehicleClasses, fuels, mounts, type VehicleProfile, type TariffSnapshot, type StopReason, type RideStop } from './src/vehicle';
+import { newProfile, profileKey, tariffFor, weightedValue, money, maintenanceBreakdown, stopReasons, validExpense, vehicleClasses, fuels, mounts, type VehicleProfile, type TariffSnapshot, type StopReason, type RideStop } from './src/vehicle';
 import { groupImpacts, recurringCandidates } from './src/rideInsights';
 import { nearbyStations, sampleStations, parsePoiData, type LocalPoiData } from './src/fuelPOIs';
 import { BetaSyncPanel } from './src/BetaSyncPanel';
@@ -339,6 +339,7 @@ export default function App() {
   const comparable=React.useMemo(()=>{if(!current?.route||current.demo||current.interrupted||current.routeTruncated||!current.setupKey)return null;
     for(const prior of rides.filter(r=>r.id!==current.id&&r.end<current.start&&r.setupKey===current.setupKey).slice(0,12)){const result=compareRoutes(toCompare(prior),toCompare(current));if(result.comparable)return {prior,result};}return null;},[current,rides]);
   const value=(ride:Ride)=>ride.pricingVersion==='v4'?money(protestTotal(ride.impacts,ride.pricingVersion,ride.tariff)):'₹'+protestTotal(ride.impacts,ride.pricingVersion);
+  const maintenance=current?.pricingVersion==='v4'?maintenanceBreakdown(current.distance,protestTotal(current.impacts,'v4',current.tariff),current.tariff):null;
   const price=(i:Impact,r:Ride)=>r.pricingVersion==='v4'?money(impactPrice(i,r.pricingVersion,r.tariff)):'₹'+impactPrice(i,r.pricingVersion);
   const candidateGroups=React.useMemo(()=>current?groupImpacts(current.impacts):[],[current]);
   const repeated=React.useMemo(()=>recurringCandidates(rides),[rides]);
@@ -369,7 +370,17 @@ export default function App() {
       </View>:current?<View style={s.card}><Button label={t.back} secondary onPress={()=>setCurrent(null)}/>
         {current.demo&&<Text style={s.badge}>{t.sample}</Text>}
         <Text style={s.heading}>{new Date(current.start).toLocaleDateString(tamil?'ta-IN':'en-IN')}</Text>
-        <Text style={s.amount}>{value(current)}</Text><Text style={s.sub}>{current.pricingVersion==='v4'?(tamil?'விளக்க மதிப்பு':'Illustrative impact value'):t.score} · {current.impacts.length} {t.status}</Text>
+        {current.pricingVersion==='v4'?<View style={s.profile}>
+          <Text style={s.heading}>{tamil?'பயணப் பராமரிப்பு மதிப்பீடு':'Ride maintenance estimate'}</Text>
+          <Text style={s.small}>{tamil?'வழக்கமான பராமரிப்பு':'Normal maintenance'} · {money(maintenance?.normal??null)}</Text>
+          <Text style={s.small}>{tamil?'அதிர்வு விளக்க மதிப்பு':'Illustrative impact value'} · {value(current)}</Text>
+          <Text style={s.strong}>{tamil?'மொத்தம்':'Ride total'} · {money(maintenance?.total??null)}</Text>
+          <Text style={s.small}>{tamil?'தூரப் பெருக்கி':'Distance multiplier'} · {maintenance?'×'+maintenance.multiplier:'—'}</Text>
+          <Text style={s.amount}>{money(maintenance?.adjusted??null)}</Text>
+          <Text style={s.sub}>{tamil?'விளக்கப் பெருக்க மதிப்பு மட்டும்':'Adjusted illustrative value only'}</Text>
+          <Text style={s.small}>{maintenance?(tamil?'உண்மை செலவு அல்ல; எரிபொருள் சேர்க்கப்படவில்லை.':'User-defined scenario, not actual wear or a charge. Fuel excluded.'):(tamil?'பராமரிப்பு அல்லது தூரத் தரவு இல்லை.':'Recorded distance and maintenance baseline required.')}</Text>
+          <Text style={s.small}>{current.impacts.length} {t.status}</Text>
+        </View>:<><Text style={s.amount}>{value(current)}</Text><Text style={s.sub}>{t.score} · {current.impacts.length} {t.status}</Text></>}
         {current.pricingVersion==='v4'?<Text style={s.small}>{candidateGroups.length} {tamil?'சாத்திய அதிர்வு தொகுப்புகள்':'candidate episodes'} · {tamil?'உண்மை இழப்பு தெரியவில்லை':'actual loss not estimable'}{current.tariff?'':' · baseline unavailable'}</Text>:<Text style={s.small}>{current.pricingVersion==='v3'?'v0.3: ₹5 / ₹10 / ₹15 / ₹25':'v0.1/0.2: ₹10 / ₹50 / ₹200'}</Text>}
         {!current.demo&&<Text style={s.small}>{current.sensitivity==='sensitive'?t.sensitive:t.standard}</Text>}
         <Button label={t.share} onPress={()=>void share(current,false)}/>
